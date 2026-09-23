@@ -1,5 +1,5 @@
 /**
- * Wires this app to a Udibo tenant. Server-only — never imported by the React
+ * Wires this app to a Udibo Identity tenant. Server-only — never imported by the React
  * client bundle, which uses `oauth2/browser-client.ts` instead.
  *
  * Two pieces:

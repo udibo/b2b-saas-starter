@@ -2,9 +2,9 @@
 
 A small, cloneable **multi-organization SaaS** on
 [Juniper](https://github.com/udibo/juniper) (SSR React on Deno), signed in
-against a **Udibo tenant** through its real protocol surface. It is a starting
-point, not a product: five features, its own Postgres, and a `data/` directory
-of example rows you replace with yours.
+against a **Udibo Identity tenant** through its real protocol surface. It is a
+starting point, not a product: five features, its own Postgres, and a `data/`
+directory of example rows you replace with yours.
 
 What it assembles, and where each piece is documented:
 
@@ -35,7 +35,7 @@ What it assembles, and where each piece is documented:
 
 ## Run it against your tenant
 
-You need a Udibo tenant. In the dashboard (`/identity/{tenantId}`):
+You need a Udibo Identity tenant. In the dashboard (`/identity/{tenantId}`):
 
 1. **Developers → Applications → Create application**: type first-party,
    confidential, grants `authorization_code` + `refresh_token`, redirect URI
@@ -105,8 +105,8 @@ its activity feed, never anything of your tenant's. All six values are read at
 startup, so a missing one fails the boot rather than the first request that
 needed it.
 
-Click **Sign in with your Udibo tenant**: you land on your tenant's hosted
-sign-in page and bounce back authenticated. The dashboard shows your
+Click **Sign in with your Udibo Identity tenant**: you land on your tenant's
+hosted sign-in page and bounce back authenticated. The dashboard shows your
 `permissions` claim and active organization, the projects the claim gates, an
 Archive button per project whose outcome differs by organization, and — once a
 delivery arrives — the team-activity feed.

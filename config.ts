@@ -1,5 +1,5 @@
 /**
- * Everything this app needs to know about your Udibo tenant, read once at
+ * Everything this app needs to know about your Udibo Identity tenant, read once at
  * startup so a missing value fails the boot instead of the first request that
  * needed it. The README documents where each value comes from.
  *

@@ -1,5 +1,5 @@
 /**
- * Verifier for webhook deliveries from your Udibo tenant, implemented from the
+ * Verifier for webhook deliveries from your Udibo Identity tenant, implemented from the
  * published contract at `/docs/identity/webhooks`. Nothing here is Udibo code —
  * it is the half a consumer owns, and it is the part you must not simplify.
  *

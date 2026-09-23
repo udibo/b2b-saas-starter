@@ -424,7 +424,7 @@ export default function Dashboard(
         <SignInOutcome outcome={signInOutcome} />
         <p className="text-sm text-ink-muted">You are not signed in.</p>
         <Button type="button" onClick={() => login()}>
-          Sign in with your Udibo tenant
+          Sign in with your Udibo Identity tenant
         </Button>
       </>
     );
