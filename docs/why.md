@@ -56,22 +56,21 @@ role went:
 in the BFF's `forwardedParams`, so the dashboard's "Act in this organization" is
 `/auth/login?organization=<slug>` — a same-origin link that re-mints the
 credential through the authorization request and lands the person back here.
-Nobody is sent to your tenant's `/organizations` page to pick, which is what
-`switchUrl` used to be for. The parameter is browser-chosen and safe to be, on
-two counts. The tenant resolves it against that person's **own** accepted
-memberships and refuses every unavailable organization identically, so the worst
-a crafted value buys is a sign-in they could already have had. And it **scopes
-the credential this app is issued and nothing else** — the id token, access
-token, UserInfo and introspection of that one sign-in — so a link anybody can
-send never repoints which organization the person is acting in for the other
-applications on your tenant. The pick that outlives one credential is written
-only by the hosted switcher on Udibo's own site, from a same-origin `POST`.
-Which organization a credential gets, in order: the one your request names, else
-the one the person picked on that switcher, else their sole membership. A value
-your deployment should decide instead goes in `extraParams`, which no browser
-can reach. To move a credential without a round trip through the authorization
-server at all, name `organization_id` on a **refresh** request instead — same
-rule, one exchange.
+Nobody is sent to your tenant's `/organizations` page to pick. The parameter is
+browser-chosen and safe to be, on two counts. The tenant resolves it against
+that person's **own** accepted memberships and refuses every unavailable
+organization identically, so the worst a crafted value buys is a sign-in they
+could already have had. And it **scopes the credential this app is issued and
+nothing else** — the id token, access token, UserInfo and introspection of that
+one sign-in — so a link anybody can send never repoints which organization the
+person is acting in for the other applications on your tenant. The pick that
+outlives one credential is written only by the hosted switcher on Udibo's own
+site, from a same-origin `POST`. Which organization a credential gets, in order:
+the one your request names, else the one the person picked on that switcher,
+else their sole membership. A value your deployment should decide instead goes
+in `extraParams`, which no browser can reach. To move a credential without a
+round trip through the authorization server at all, name `organization_id` on a
+**refresh** request instead — same rule, one exchange.
 
 **A switch can be refused, and that path needs a landing too.** A listing is a
 moment stale by construction, so a link naming an organization the person can no
@@ -103,8 +102,7 @@ this app already spends on `/api/memberships` and `/api/check`, forwarded by
 `udibo/tenant-api.ts` exactly as those two forward it. No `identity:*` scope, no
 dashboard access, and no machine credential: a `client_credentials` token is
 refused `403` on every verb, create included, because it holds no membership to
-act through. So the administrator credential this app cannot mint was never what
-stood between you and these screens.
+act through. None of these screens needs an administrator's credential.
 
 **Authority is the caller's own accepted membership**, decided by your tenant on
 every request, and your screens do not get a vote: any tier reads the
@@ -115,10 +113,10 @@ else's — so this API cannot be used to learn which organizations exist, and
 `routes/api/main.ts` hands that answer back untouched rather than inventing one
 of its own.
 
-**Joining one is this app's screen too, and that is the newest piece.** Give
-your tenant a home URL of `{your app origin}/invitation` (**Settings** →
-**Branding**; it is accepted on the origin of a registered redirect URI, which
-`APP_ORIGIN` is) and the invitation email opens **this app** at
+**Joining one is this app's screen too.** Give your tenant a home URL of
+`{your app origin}/invitation` (**Settings** → **Branding**; it is accepted on
+the origin of a registered redirect URI, which `APP_ORIGIN` is) and the
+invitation email opens **this app** at
 `{homeUrl}?organization-invite=<offerId>`, where `routes/invitation.tsx` and its
 loader do four things:
 
@@ -172,11 +170,11 @@ receives it, and the id of somebody else's offer answers `wrong-account` or
 
 **The hosted page is the fallback, and it stays.** A tenant that has set no home
 URL — and any email sent before you set one — opens
-`{UDIBO_ISSUER}/organization-invite?id=…` exactly as before, and that round trip
-still ends here. The suite drives both. It is also the acceptance path that
-works **without JavaScript**: the BFF refuses a credentialed request that
-carries no `x-csrf` header, which a plain form post cannot set, so the Accept
-form here needs script where the hosted page's does not.
+`{UDIBO_ISSUER}/organization-invite?id=…`, and that round trip still ends here.
+The suite drives both. It is also the acceptance path that works **without
+JavaScript**: the BFF refuses a credentialed request that carries no `x-csrf`
+header, which a plain form post cannot set, so the Accept form here needs script
+where the hosted page's does not.
 
 **The session cookie is `SameSite=Lax` here, and that is the landing's doing.**
 The toolkit defaults it to `Strict`, which a browser withholds on the whole
@@ -220,15 +218,15 @@ accepted only when its origin — scheme, host and port — is one of your live
 applications' registered callbacks, which is why `APP_ORIGIN` qualifies
 (`${APP_ORIGIN}/auth/callback` is registered) and an attacker's URL does not. On
 the hosted page a destination that does not qualify is dropped in silence and
-the person finishes there exactly as before; on the invitation `POST` it is
-refused `400` under `return_to`, because a program can act on a refusal where a
-person mid-flow cannot. Neither can become an open redirect off a page wearing
-your branding — and neither can this app's landing, which drops what it cannot
-vouch for.
+the person finishes on that page; on the invitation `POST` it is refused `400`
+under `return_to`, because a program can act on a refusal where a person
+mid-flow cannot. Neither can become an open redirect off a page wearing your
+branding — and neither can this app's landing, which drops what it cannot vouch
+for.
 
-Reading is unchanged: `GET /api/memberships` and `POST /api/check` both run on
-your tenant's own host and authenticate the person's own credential, and this
-app uses them for everything else it shows.
+For reading, `GET /api/memberships` and `POST /api/check` both run on your
+tenant's own host and authenticate the person's own credential, and this app
+uses them for everything else it shows.
 
 ## The webhook consumer
 
@@ -253,12 +251,12 @@ must not simplify. Four rules it implements that a shortcut would drop:
 The feed is scoped to the caller's organizations on read: it holds every
 organization in the tenant, and one customer must not see another's.
 
-Registering the endpoint is a dashboard job today — **Developers** →
-**Webhooks**, URL `{your app origin}/webhooks/udibo`, subscribed to
-`admin.organization.*`. The signing secret is handed to you unprompted once, at
-creation, and can be revealed again from the endpoint's own page; put it in
-`UDIBO_WEBHOOK_SECRET`. Registering through the management API needs a
-credential your application cannot mint yet.
+Registering the endpoint is a dashboard job — **Developers** → **Webhooks**, URL
+`{your app origin}/webhooks/udibo`, subscribed to `admin.organization.*`. The
+signing secret is handed to you unprompted once, at creation, and can be
+revealed again from the endpoint's own page; put it in `UDIBO_WEBHOOK_SECRET`.
+The management API does not accept a credential your application can mint, so it
+cannot register the endpoint for you.
 
 Two operational numbers worth knowing before you wonder why nothing arrived:
 first delivery waits on the drain interval, which is **up to about 15 minutes**

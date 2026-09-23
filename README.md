@@ -42,9 +42,10 @@ You need a Udibo tenant. In the dashboard (`/identity/{tenantId}`):
    `{your app origin}/auth/callback` (for local development, environment
    `development` and `http://localhost:8007/auth/callback`). Create a client
    secret and keep both values.
-2. **Access → Permissions**: register `projects:read` and `projects:archive`.
-3. **Access → Roles**: create two roles — one carrying `projects:read`, one
-   carrying `projects:archive`.
+2. **Access control → Permissions**: register `projects:read` and
+   `projects:archive`.
+3. **Access control → Roles**: create two roles — one carrying `projects:read`,
+   one carrying `projects:archive`.
 4. **Directory → Users → Create user**: a new tenant has none, so make the
    account you will sign in as. Then open it and, under Roles, assign it the
    `projects:read` role tenant-wide.
