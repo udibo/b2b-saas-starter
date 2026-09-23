@@ -1,0 +1,271 @@
+# Why b2b-saas is built this way
+
+The reasoning behind this starter, kept out of the [README](../README.md) so
+that one stays a quickstart. It is yours to keep, rewrite or delete.
+
+## Two ways to authorize, and when each is right
+
+This is the one design decision the starter is built around, and getting it
+wrong is the common mistake.
+
+**`GET /api/projects` decides from the claim already on the request.** The
+resource server put it there when it introspected the token, so the decision
+costs no extra call — and because your tenant re-resolves the permission set on
+every introspection, it is not a stale answer: a role granted a moment ago
+already counts, and a revoked one has already stopped. Use this for capabilities
+that answer "may this person use this feature at all".
+
+The one staleness this starter does contain is **its own copy**. The BFF
+resolves your user once in the sign-in callback and stores that projection in
+the session, so the claim the dashboard renders on `/` is as old as the sign-in
+— re-read it rather than trusting it. The API routes above never touch that
+copy: they read the introspection response for the request in hand.
+
+**But a claim is only an answer about a scope**, and this is the trap the route
+has to handle. When the credential carries `org_id`, the permission set was
+resolved for **that organization plus tenant-wide roles** — it says nothing
+about the caller's other organizations. So the route reads `org_id` too and
+narrows the listing to it; spending an Acme-scoped `projects:read` on
+Northwind's rows would be a leak, and one this starter's suite pins. Without
+`org_id` the set is tenant-wide only, which does hold everywhere, so the listing
+spans every membership.
+
+**`POST /api/projects/:projectId/archive` asks `POST /api/check`.** Archiving
+names an **organization**, and a credential carries at most one organization's
+permissions. Somebody who belongs to two and has picked neither signs in
+carrying neither, so no claim can distinguish "archive in Acme" from "archive in
+Northwind"; somebody who has picked one carries an answer about that one only.
+Either way the claim is the wrong instrument. The route resolves the project's
+organization from its own rows and lets your tenant answer live, per request.
+The organization it names is what makes this the right instrument — not
+freshness, which the introspected claim already has. Use this whenever the
+question names a specific organization or resource.
+
+The claim's shape follows your people's memberships and their current pick, and
+it is worth knowing before you read a `permissions` array and wonder where a
+role went:
+
+| Situation                | What a fresh credential carries                                                                            |
+| ------------------------ | ---------------------------------------------------------------------------------------------------------- |
+| Exactly one membership   | That organization auto-selects: `org_id`, `org_slug`, `org_roles`, and its roles folded into `permissions` |
+| Two or more, one picked  | The picked organization's claims, and **its** roles folded into `permissions` — not the others'            |
+| Two or more, none picked | No organization claims, and `permissions` holds tenant-wide roles only                                     |
+| No memberships           | Tenant-wide roles only                                                                                     |
+
+**Picking one is this app's own link.** `oauth2/server.ts` lists `organization`
+in the BFF's `forwardedParams`, so the dashboard's "Act in this organization" is
+`/auth/login?organization=<slug>` — a same-origin link that re-mints the
+credential through the authorization request and lands the person back here.
+Nobody is sent to your tenant's `/organizations` page to pick, which is what
+`switchUrl` used to be for. The parameter is browser-chosen and safe to be, on
+two counts. The tenant resolves it against that person's **own** accepted
+memberships and refuses every unavailable organization identically, so the worst
+a crafted value buys is a sign-in they could already have had. And it **scopes
+the credential this app is issued and nothing else** — the id token, access
+token, UserInfo and introspection of that one sign-in — so a link anybody can
+send never repoints which organization the person is acting in for the other
+applications on your tenant. The pick that outlives one credential is written
+only by the hosted switcher on Udibo's own site, from a same-origin `POST`.
+Which organization a credential gets, in order: the one your request names, else
+the one the person picked on that switcher, else their sole membership. A value
+your deployment should decide instead goes in `extraParams`, which no browser
+can reach. To move a credential without a round trip through the authorization
+server at all, name `organization_id` on a **refresh** request instead — same
+rule, one exchange.
+
+**A switch can be refused, and that path needs a landing too.** A listing is a
+moment stale by construction, so a link naming an organization the person can no
+longer act in is ordinary rather than exotic. Your tenant refuses it — and every
+unavailable organization identically — by sending the browser back to
+`/auth/callback` with an `error`, where the BFF's default is a `400` JSON body
+**on your own origin**: a dead end with nothing to click. `onCallbackError` in
+`oauth2/server.ts` turns that into `/?organization-switch=unavailable`, which
+the dashboard renders as a sentence saying what to do next.
+
+Picking one is not a substitute for asking. The claim still answers for one
+organization at a time, so `POST /api/check` stays the instrument whenever the
+question names an organization the credential may not be acting in.
+
+## Organizations, from your own screens
+
+Your people create organizations, invite each other, accept those invitations
+and read a roster **here**, in this app's own screens. The surface behind them
+is your tenant's own host:
+
+```
+POST {UDIBO_ISSUER}/api/organizations
+POST {UDIBO_ISSUER}/api/organizations/{id}/invitations
+GET  {UDIBO_ISSUER}/api/organizations/{id}/members
+```
+
+**The credential is the signed-in person's own access token** — the same one
+this app already spends on `/api/memberships` and `/api/check`, forwarded by
+`udibo/tenant-api.ts` exactly as those two forward it. No `identity:*` scope, no
+dashboard access, and no machine credential: a `client_credentials` token is
+refused `403` on every verb, create included, because it holds no membership to
+act through. So the administrator credential this app cannot mint was never what
+stood between you and these screens.
+
+**Authority is the caller's own accepted membership**, decided by your tenant on
+every request, and your screens do not get a vote: any tier reads the
+organization and its members, `owner` or `admin` invites and renames, `owner`
+deletes. Creating needs only a signed-in person. Below the read tier every
+refusal is the same `404` — malformed id, unknown id, another tenant's, somebody
+else's — so this API cannot be used to learn which organizations exist, and
+`routes/api/main.ts` hands that answer back untouched rather than inventing one
+of its own.
+
+**Joining one is this app's screen too, and that is the newest piece.** Give
+your tenant a home URL of `{your app origin}/invitation` (**Settings** →
+**Branding**; it is accepted on the origin of a registered redirect URI, which
+`APP_ORIGIN` is) and the invitation email opens **this app** at
+`{homeUrl}?organization-invite=<offerId>`, where `routes/invitation.tsx` and its
+loader do four things:
+
+```
+GET  {UDIBO_ISSUER}/api/organizations/offers
+POST {UDIBO_ISSUER}/api/organizations/offers/{offerId}/accept
+```
+
+- **Reads the offer off the query.** An offer id is a uuid and nothing else;
+  anything else is the `invalid` outcome, the rule your tenant's own page
+  applies, and is never rendered as something to accept. That is not tidiness:
+  the accept call is built from this value, so a crafted one that escapes the
+  path (`../projects/<id>/archive?`) would aim another route of this app at
+  whoever opened the link and spend their session on it. With no offer named at
+  all the page redirects — to the link's destination when it has one, else the
+  dashboard. An emailed link is opened by a browser with no session here, so a
+  link naming an offer goes through **this app's own** `/auth/login` with a
+  continuation back to this page — never to your tenant's hosted invitation
+  page, which is the surface this landing replaces.
+- **Lists what is waiting** through `/api/offers`, this app's relay of the two
+  verbs above, forwarding the invitee's own token exactly as the roster and the
+  membership listing do. Each offer names its organization and a readable role,
+  and an address the account has not verified is named rather than silently
+  dropped, because invitations to it stay hidden until it is.
+- **Accepts the one the link named**, and only if the listing came back with it:
+  the link says which of the invitee's **own** offers to spend, and holding
+  somebody else's id is not a reason to send their offer anywhere. Then it
+  offers "Continue acting in …" — `/auth/login?organization=<id>`, the same
+  authorize parameter the switcher uses, so the person lands in the organization
+  they just joined.
+- **Renders the outcome word.** Accepting answers a `200` whose `status` is
+  `accepted`, `invalid`, `expired` or `wrong-account`. These are outcomes to
+  show a person, not errors: the relay hands the word back untouched and the
+  page says what each one means.
+
+The split between the two files is deliberate. `routes/invitation.ts` answers
+**before any JavaScript runs** — which is what makes the hop through this app's
+own sign-in and the check on the link's destination things a slow or broken
+bundle cannot skip — while the listing and the accept are the page's own `fetch`
+calls carrying the session cookie and the CSRF header, the same way every other
+screen here talks to `/api/*`.
+
+**Accepting is still bound to the person, never to the link**, and owning the
+page does not widen that. Your tenant converts an invitation only for the
+verified holder of the address it was sent to, a pending grant only for its own
+subject, and either only into a live organization — the API runs the same
+functions the hosted page runs. So a forwarded link is worth nothing to whoever
+receives it, and the id of somebody else's offer answers `wrong-account` or
+`invalid` rather than joining them to anything. A machine credential is refused
+`403` on both verbs, as on every other organization verb.
+
+**The hosted page is the fallback, and it stays.** A tenant that has set no home
+URL — and any email sent before you set one — opens
+`{UDIBO_ISSUER}/organization-invite?id=…` exactly as before, and that round trip
+still ends here. The suite drives both. It is also the acceptance path that
+works **without JavaScript**: the BFF refuses a credentialed request that
+carries no `x-csrf` header, which a plain form post cannot set, so the Accept
+form here needs script where the hosted page's does not.
+
+**The session cookie is `SameSite=Lax` here, and that is the landing's doing.**
+The toolkit defaults it to `Strict`, which a browser withholds on the whole
+redirect chain coming back from your tenant — and `routes/invitation.ts` reads
+the cookie to decide whether the person is signed in _before_ it renders. With
+`Strict` the landing cannot see the session it was just given, sends the person
+to `/auth/login` again, and loops until the browser gives up. `Lax` is what a
+top-level navigation from your tenant can carry; the `x-csrf` header the BFF
+requires on every credentialed request is what stands behind it, and a
+cross-site form post still cannot ride the cookie. The other starters here keep
+`Strict`, because no loader of theirs reads the session off a document request.
+
+**`return_to` on the landing link is data, not an instruction.** Your tenant
+validated it once, against your registered redirect URIs, when the invitation
+was written, and hands it over unchanged; nothing checks it again on the way in,
+and the accept call never sees it. `routes/invitation.ts` **validates it against
+`APP_ORIGIN`** and keeps the path, dropping anything else — the honour-it-or-
+ignore-it choice the API documentation leaves you, made on purpose rather than
+by forgetting.
+
+Everything else about an organization is yours to run from here too. Renaming
+it, withdrawing an offer, revoking a membership, defining the organization's own
+roles and granting one of **your** application roles to a member who has already
+joined are all verbs on the same surface —
+`POST /api/organizations/{id}/members/{userId}/roles` and its `DELETE` twin
+cover the last of those. This starter wires the five it needs; the rest take the
+same token and the same authority tiers, listed in
+[`/docs/identity/organizations`](https://www.udibo.com/docs/identity/organizations).
+There is no hosted organization page to send your people to: on your tenant's
+host `/organizations` redirects to Udibo's own site, so a link there would take
+them out of your product.
+
+**The invitee comes back either way.** The invitation `POST` passes a
+`return_to` of this app's own `APP_ORIGIN`, so the link the tenant emails
+carries it on both shapes. On the hosted fallback it is where acceptance sends
+the person — `${APP_ORIGIN}/` with `organization-invite=accepted` appended,
+instead of finishing on a page of ours with no way home; on this app's own
+landing it is handed over as the hint above. The tenant validates that
+destination against the redirect URIs you registered: an absolute URL is
+accepted only when its origin — scheme, host and port — is one of your live
+applications' registered callbacks, which is why `APP_ORIGIN` qualifies
+(`${APP_ORIGIN}/auth/callback` is registered) and an attacker's URL does not. On
+the hosted page a destination that does not qualify is dropped in silence and
+the person finishes there exactly as before; on the invitation `POST` it is
+refused `400` under `return_to`, because a program can act on a refusal where a
+person mid-flow cannot. Neither can become an open redirect off a page wearing
+your branding — and neither can this app's landing, which drops what it cannot
+vouch for.
+
+Reading is unchanged: `GET /api/memberships` and `POST /api/check` both run on
+your tenant's own host and authenticate the person's own credential, and this
+app uses them for everything else it shows.
+
+## The webhook consumer
+
+`POST /webhooks/udibo` is deliberately outside the BFF. A delivery arrives from
+your tenant's servers with no session and no bearer token, so its **signature**
+is the only thing that authenticates it, and `udibo/webhook.ts` is the part you
+must not simplify. Four rules it implements that a shortcut would drop:
+
+- Sign the **raw body bytes**, before any parse. Parsing and re-serializing
+  changes them.
+- The signature header is a **list**. Accept the delivery if **any** entry
+  matches — writing `split(" ")[0]` works today and breaks the day a delivery
+  carries two.
+- Reject a timestamp more than **5 minutes** from your clock, and compare in
+  constant time. That, plus binding the delivery id and timestamp into the
+  signed string, is what stops a captured request being replayed.
+- **Deduplicate on `udibo-webhook-id`, never on the payload's `id`.** The header
+  is one delivery and every retry of it repeats; the payload's `id` is the
+  originating event, which a **replay** deliberately reuses. Dedupe on the
+  payload id and every replay you ask for is silently swallowed.
+
+The feed is scoped to the caller's organizations on read: it holds every
+organization in the tenant, and one customer must not see another's.
+
+Registering the endpoint is a dashboard job today — **Developers** →
+**Webhooks**, URL `{your app origin}/webhooks/udibo`, subscribed to
+`admin.organization.*`. The signing secret is handed to you unprompted once, at
+creation, and can be revealed again from the endpoint's own page; put it in
+`UDIBO_WEBHOOK_SECRET`. Registering through the management API needs a
+credential your application cannot mint yet.
+
+Two operational numbers worth knowing before you wonder why nothing arrived:
+first delivery waits on the drain interval, which is **up to about 15 minutes**
+today, and a rotated signing secret keeps signing beside its replacement for 24
+hours — deploy the new value to `UDIBO_WEBHOOK_SECRET` inside that window.
+
+The root middleware uses `requestLogger()` from `@udibo/oauth2/hono/log`.
+Request and response lines retain paths and parameter names while redacting
+every query value, including callback `code` and `state`. Configure proxy and
+tracing logs separately.
