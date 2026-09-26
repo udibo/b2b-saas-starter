@@ -20,6 +20,7 @@ import { HonoBff } from "@udibo/oauth2/hono/bff";
 import { HonoResourceServer } from "@udibo/oauth2/hono/resource-server";
 import { IntrospectionTokenReader } from "@udibo/oauth2/server/resource";
 
+import { REALM } from "@/brand.ts";
 import {
   APP_ORIGIN,
   UDIBO_CLIENT_ID,
@@ -87,7 +88,7 @@ const oauthClient = new DirectClient({
 
 export const resourceServer = new HonoResourceServer<TenantClient, TenantUser>({
   resolve: () => ({ services: { tokenService: tokenReader } }),
-  realm: "B2B SaaS starter",
+  realm: REALM,
 });
 
 /**
