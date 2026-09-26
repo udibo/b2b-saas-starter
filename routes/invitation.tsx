@@ -32,8 +32,15 @@ import type { AnyParams, RouteProps } from "@udibo/juniper";
 import { RequireAuth } from "@udibo/oauth2/react";
 
 import { callApi, detailOf, send } from "@/api-client.ts";
-
-import { Alert, Button, CardHeader, Code } from "@/components/ui.tsx";
+import { pageTitle } from "@/brand.ts";
+import {
+  Alert,
+  Button,
+  CardHeader,
+  Code,
+  useAnnounce,
+  useNotice,
+} from "@/components/ui.tsx";
 
 /** The query parameter the invitation email and the hosted page both use. */
 export const INVITE_PARAM = "organization-invite";
@@ -91,6 +98,17 @@ const OUTCOME_SENTENCE: Record<InviteOutcome, string> = {
 };
 
 const LINK = "font-medium text-accent underline underline-offset-2";
+
+const UNLISTED =
+  "The invitation this link names is not waiting for this account. It may already have been used, or it may have been sent to somebody else.";
+
+function isUnlisted(
+  listing: OfferListing | null,
+  offerId: string | null,
+): boolean {
+  return listing !== null && offerId !== null &&
+    !listing.offers.some((offer) => offer.id === offerId);
+}
 
 function actingInUrl(joined: Joined, continueTo: string | null): string {
   const query = new URLSearchParams({ organization: joined.organizationId });
@@ -156,15 +174,19 @@ function Offers(
   },
 ) {
   const [listing, setListing] = useState<OfferListing | null>(null);
-  const [problem, setProblem] = useState<string | null>(null);
+  const [problem, setProblem] = useNotice();
   const [outcome, setOutcome] = useState<InviteOutcome | null>(null);
   const [joined, setJoined] = useState<Joined | null>(null);
+  const announce = useAnnounce();
 
   useEffect(() => {
     callApi("/api/offers")
       .then((answer) => {
-        if (answer.status === 200) setListing(answer.body as OfferListing);
-        else {
+        if (answer.status === 200) {
+          const answered = answer.body as OfferListing;
+          setListing(answered);
+          if (isUnlisted(answered, offerId)) announce(UNLISTED);
+        } else {
           setProblem(
             detailOf(answer.body, "Your invitations could not be read."),
           );
@@ -201,6 +223,7 @@ function Offers(
       });
     }
     setOutcome(body.status);
+    announce(OUTCOME_SENTENCE[body.status]);
   }
 
   if (outcome) {
@@ -210,8 +233,7 @@ function Offers(
   }
 
   const offers = listing?.offers ?? [];
-  const unlisted = listing !== null && offerId !== null &&
-    !offers.some((offer) => offer.id === offerId);
+  const unlisted = isUnlisted(listing, offerId);
   return (
     <div className="space-y-3">
       {problem && <Alert variant="danger">{problem}</Alert>}
@@ -225,12 +247,7 @@ function Offers(
           than what was sent to you.
         </p>
       )}
-      {unlisted && (
-        <Alert variant="danger">
-          The invitation this link names is not waiting for this account. It may
-          already have been used, or it may have been sent to somebody else.
-        </Alert>
-      )}
+      {unlisted && <Alert variant="danger">{UNLISTED}</Alert>}
       {listing && offers.length === 0 && (
         <p className="text-sm text-ink-muted">
           Nothing is waiting for you.{" "}
@@ -263,6 +280,7 @@ export default function Invitation(
   const { offerId, outcome, continueTo } = loaderData;
   return (
     <section className="rounded-lg border border-border bg-surface-raised">
+      <title>{pageTitle("Your invitation")}</title>
       <CardHeader title="Your invitation" />
       <div className="space-y-3 px-4 py-4">
         {outcome

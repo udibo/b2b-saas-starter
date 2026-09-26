@@ -18,6 +18,7 @@ import { useEffect, useState } from "react";
 import type { AnyParams, RouteLoaderArgs, RouteProps } from "@udibo/juniper";
 import { useOAuth2 } from "@udibo/oauth2/react";
 
+import { pageTitle } from "@/brand.ts";
 import {
   Alert,
   Badge,
@@ -27,6 +28,8 @@ import {
   Input,
   Label,
   Select,
+  useAnnounce,
+  useNotice,
 } from "@/components/ui.tsx";
 
 import { callApi, detailOf, send } from "@/api-client.ts";
@@ -83,6 +86,8 @@ interface ProjectsBody {
   decidedBy: string;
   permissions: string[];
 }
+
+const PROJECTS_REFUSED = "You cannot see the project list.";
 
 interface RefusedBody {
   detail: string;
@@ -261,7 +266,7 @@ function Projects(
     onArchive: (project: Project) => void;
   },
 ) {
-  const [notice, setNotice] = useState<string | null>(null);
+  const [notice, setNotice] = useNotice();
   return (
     <section className="rounded-lg border border-border bg-surface-raised">
       <div className="border-b border-border px-4 py-3">
@@ -275,9 +280,7 @@ function Projects(
       <div className="space-y-3 px-4 py-4">
         {refusal && (
           <Alert variant="danger">
-            <strong className="font-semibold">
-              You cannot see the project list.
-            </strong>{" "}
+            <strong className="font-semibold">{PROJECTS_REFUSED}</strong>{" "}
             {refusal.detail}
           </Alert>
         )}
@@ -386,7 +389,8 @@ export default function Dashboard(
   const [refusal, setRefusal] = useState<RefusedBody | null>(null);
   const [activity, setActivity] = useState<ActivityEntry[]>([]);
   const [members, setMembers] = useState<Record<string, Member[]>>({});
-  const [notice, setNotice] = useState<string | null>(null);
+  const [notice, setNotice] = useNotice();
+  const announce = useAnnounce();
 
   async function reloadOrganizations(): Promise<void> {
     const result = await callApi("/api/organizations");
@@ -400,7 +404,11 @@ export default function Dashboard(
     reloadOrganizations();
     callApi("/api/projects").then((result) => {
       if (result.status === 200) setListing(result.body as ProjectsBody);
-      else if (result.status === 403) setRefusal(result.body as RefusedBody);
+      else if (result.status === 403) {
+        const refused = result.body as RefusedBody;
+        setRefusal(refused);
+        announce(`${PROJECTS_REFUSED} ${refused.detail}`);
+      }
     });
     callApi("/api/activity").then((result) => {
       if (result.status === 200) {
@@ -412,6 +420,7 @@ export default function Dashboard(
   if (isLoading) {
     return (
       <>
+        <title>{pageTitle("Dashboard")}</title>
         <SignInOutcome outcome={signInOutcome} />
         <p className="text-sm text-ink-muted">Loading…</p>
       </>
@@ -421,10 +430,11 @@ export default function Dashboard(
   if (!isAuthenticated) {
     return (
       <>
+        <title>{pageTitle("Dashboard")}</title>
         <SignInOutcome outcome={signInOutcome} />
         <p className="text-sm text-ink-muted">You are not signed in.</p>
         <Button type="button" onClick={() => login()}>
-          Sign in with your Udibo Identity tenant
+          Sign in
         </Button>
       </>
     );
@@ -438,6 +448,7 @@ export default function Dashboard(
     : null;
   return (
     <>
+      <title>{pageTitle("Dashboard")}</title>
       <SignInOutcome outcome={signInOutcome} />
       <div className="flex flex-wrap items-center gap-2 text-sm">
         Signed in as{" "}

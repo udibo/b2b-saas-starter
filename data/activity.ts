@@ -46,7 +46,8 @@ export async function recordDelivery(delivery: SignedDelivery): Promise<void> {
 }
 
 /**
- * The recorded activity for these organizations, newest first. Scoped rather
+ * The recorded activity for these organizations, newest first, with deliveries
+ * of the same instant ordered by delivery id so every read agrees. Scoped rather
  * than global: the feed holds every organization in the tenant, and a signed-in
  * person may only see the ones they belong to.
  */
@@ -56,7 +57,9 @@ export async function activityFor(
   if (organizationIds.length === 0) return [];
   const rows = await db.select().from(activity).where(
     inArray(activity.organizationId, organizationIds),
-  ).orderBy(desc(activity.occurredAt)).limit(FEED_LIMIT);
+  ).orderBy(desc(activity.occurredAt), desc(activity.deliveryId)).limit(
+    FEED_LIMIT,
+  );
   return rows.map((row) => ({
     deliveryId: row.deliveryId,
     eventId: row.eventId,
