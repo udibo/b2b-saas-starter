@@ -92,7 +92,7 @@ export function ErrorBoundary(
         <div>
           <Button type="button" onClick={resetErrorBoundary}>Try again</Button>
         </div>
-        {loaderData?.showDevPanel && error instanceof Error
+        {loaderData?.isDevelopment && error instanceof Error
           ? <Alert variant="danger">{error.message}</Alert>
           : null}
       </main>

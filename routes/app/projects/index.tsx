@@ -1,5 +1,4 @@
 import { pageTitle } from "@/brand.ts";
-import { DevPanel } from "@/components/dev-panel.tsx";
 import { LoadError } from "@/components/load-error.tsx";
 import { OrganizationPicker } from "@/components/organization-picker.tsx";
 import {
@@ -20,11 +19,10 @@ export interface Project {
 }
 interface ProjectsBody {
   projects: Project[];
-  decidedBy: string;
 }
 
 export default function Projects() {
-  const { active, organizations } = useWorkspace();
+  const { active } = useWorkspace();
   const projects = useResource<ProjectsBody>(
     active ? "/api/projects" : null,
     "Could not load your projects. Ask an administrator if you need access.",
@@ -95,9 +93,6 @@ export default function Projects() {
             : null}
         </section>
       )}
-      {!organizations.loading
-        ? <DevPanel decidedBy={projects.data?.decidedBy} />
-        : null}
     </>
   );
 }

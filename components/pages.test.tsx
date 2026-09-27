@@ -120,6 +120,58 @@ const cases = [
 ];
 
 describe("workspace page states", () => {
+  for (
+    const entry of [
+      {
+        name: "Projects",
+        page: <Projects />,
+        role: "link",
+        body: {
+          projects: [{
+            id: "roadmap",
+            name: "Roadmap",
+            organizationId: "acme",
+            archived: false,
+          }],
+          decidedBy: "permissions claim",
+        },
+      },
+      {
+        name: "project details",
+        page: <ProjectDetailView projectId="roadmap" />,
+        role: "heading",
+        body: {
+          project: {
+            id: "roadmap",
+            name: "Roadmap",
+            organizationId: "acme",
+            archived: false,
+          },
+          canArchive: true,
+        },
+      },
+    ]
+  ) {
+    it(`${entry.name} stays product-focused in development`, async () => {
+      mount(
+        <AppContext.Provider value={{ hasSession: true, isDevelopment: true }}>
+          <OAuth2Provider
+            client={browserClient}
+            initialState={{
+              isAuthenticated: true,
+              user: { sub: "ada", permissions: ["projects:read"] },
+            }}
+          >
+            {entry.page}
+          </OAuth2Provider>
+        </AppContext.Provider>,
+        () => Promise.resolve({ status: 200, body: entry.body }),
+      );
+      await screen.findByRole(entry.role, { name: "Roadmap" });
+      assertFalse(screen.queryByText("How this page was authorized"));
+    });
+  }
+
   const invitationLocation =
     "/invitation?organization-invite=offer&return_to=%2Fapp%2Factivity";
   const invitationLogin = `/auth/login?return_to=${
@@ -171,7 +223,7 @@ describe("workspace page states", () => {
 
   it("explains that activity needs a webhook connection before team updates can appear", async () => {
     mount(
-      <AppContext.Provider value={{ hasSession: true, showDevPanel: true }}>
+      <AppContext.Provider value={{ hasSession: true, isDevelopment: true }}>
         <Activity />
       </AppContext.Provider>,
       () =>

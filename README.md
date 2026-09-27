@@ -150,9 +150,8 @@ Click **Sign in**: you land on your tenant's hosted sign-in page and bounce back
 authenticated. The workspace shows your active organization. Projects opens a
 list; each project has a detail page with an Archive confirmation only when
 allowed. Settings shows your team and invitations; Activity shows organization
-updates once webhook deliveries arrive. In development, Projects and project
-details have a collapsed panel showing your permissions and how the access
-decision works.
+updates once webhook deliveries arrive. The authorization model is explained in
+[docs/why.md](docs/why.md).
 
 ## Deploy it
 

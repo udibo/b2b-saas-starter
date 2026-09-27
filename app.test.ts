@@ -681,6 +681,6 @@ Deno.test("hides developer diagnostics when APP_ENV is unset", async () => {
   assertEquals(code, 0, new TextDecoder().decode(stderr));
   assertEquals(JSON.parse(new TextDecoder().decode(stdout)), {
     hasSession: false,
-    showDevPanel: false,
+    isDevelopment: false,
   });
 });

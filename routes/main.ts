@@ -15,6 +15,6 @@ export default app;
 export function loader({ request }: RouteLoaderArgs): AppSettings {
   return {
     hasSession: carriesSession(request),
-    showDevPanel: getEnv("APP_ENV") === "development",
+    isDevelopment: getEnv("APP_ENV") === "development",
   };
 }

@@ -17,9 +17,9 @@ that answer "may this person use this feature at all".
 
 The one staleness this starter does contain is **its own copy**. The BFF
 resolves your user once in the sign-in callback and stores that projection in
-the session, so the developer panel's session projection is as old as the
-sign-in — re-read it rather than trusting it. The API routes above never touch
-that copy: they read the introspection response for the request in hand.
+the session, so that projection is as old as the sign-in — re-read it rather
+than trusting it. The API routes above never touch that copy: they read the
+introspection response for the request in hand.
 
 **But a claim is only an answer about a scope**, and this is the trap the route
 has to handle. When the credential carries `org_id`, the permission set was
@@ -277,7 +277,7 @@ Request and response lines retain paths and parameter names while redacting
 every query value, including callback `code` and `state`. Configure proxy and
 tracing logs separately.
 
-## Product pages and developer diagnostics
+## Product pages
 
 The public landing renders its heading and sign-in link on the server. A cookie
 redirects `/` into `/app/projects`; `/app` sends visitors without one to sign-in
@@ -289,7 +289,3 @@ when the session is gone. Loading, empty, error and retry states sit alongside
 the content they affect; writes retain input on failure and prevent duplicate
 submission. Destructive actions require confirmation and move focus back into
 the page after their controls disappear.
-
-Technical diagnostics live in the collapsed developer panel, enabled only by
-`APP_ENV=development`. An unset or other environment hides it. Its permission
-badges describe the session projection; they do not authorize API requests.

@@ -3,7 +3,6 @@ import type { RouteProps } from "@udibo/juniper";
 import { problemFor } from "@/api-client.ts";
 import { useApiClient } from "@/components/api-context.ts";
 import { pageTitle } from "@/brand.ts";
-import { DevPanel } from "@/components/dev-panel.tsx";
 import { LoadError } from "@/components/load-error.tsx";
 import {
   Alert,
@@ -148,7 +147,6 @@ export function ProjectDetailView({ projectId }: { projectId: string }) {
                   </section>
                 )
                 : null}
-              <DevPanel decidedBy="Live organization permission check" />
             </>
           )
           : null}

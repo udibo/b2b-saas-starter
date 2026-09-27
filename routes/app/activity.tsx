@@ -37,7 +37,7 @@ function relativeTime(value: string): string {
   );
 }
 export default function TeamActivity() {
-  const { showDevPanel } = useAppSettings();
+  const { isDevelopment } = useAppSettings();
   const feed = useResource<
     { activity: Activity[]; webhooksConnected: boolean }
   >("/api/activity", "Could not load team activity.");
@@ -67,13 +67,13 @@ export default function TeamActivity() {
         {feed.data?.activity.length === 0
           ? (
             <EmptyState
-              title={showDevPanel && !feed.data.webhooksConnected
+              title={isDevelopment && !feed.data.webhooksConnected
                 ? "Connect webhooks to see activity"
                 : "No activity yet"}
-              description={showDevPanel && !feed.data.webhooksConnected
+              description={isDevelopment && !feed.data.webhooksConnected
                 ? "Complete the activity setup in the README to receive team updates."
                 : "Updates will appear here as your team changes."}
-              action={showDevPanel && !feed.data.webhooksConnected
+              action={isDevelopment && !feed.data.webhooksConnected
                 ? (
                   <Link href="https://github.com/udibo/b2b-saas-starter#run-it-against-your-tenant">
                     Setup instructions
