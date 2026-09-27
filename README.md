@@ -25,12 +25,12 @@ creates a separate `b2b_saas_demo` database, applies its migrations, and runs
 against a local stand-in Udibo Identity tenant. No account or client credentials
 are needed.
 
-| Persona         | What to try                                                                                                         |
-| --------------- | ------------------------------------------------------------------------------------------------------------------- |
-| `ada` (default) | Owner in Acme and member in Initech. Archive a project in Acme, switch to Initech, and see the same action refused. |
-| `grace`         | Admin in Acme. Manage teammates; archiving is refused.                                                              |
-| `alan`          | Member in Acme. Read projects; invitations and archiving are refused.                                               |
-| `newbie`        | No memberships. Create an organization to get started.                                                              |
+| Persona         | What to try                                                                                                                      |
+| --------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| `ada` (default) | Owner in Acme and member in Initech. Open a project in Acme and archive it. Switch to Initech and see read-only project details. |
+| `grace`         | Admin in Acme. Manage teammates; archiving is refused.                                                                           |
+| `alan`          | Member in Acme. Read projects; invitations and archiving are refused.                                                            |
+| `newbie`        | No memberships. Create an organization to get started.                                                                           |
 
 Stop the task with Ctrl-C and run `deno task demo grace` to switch person.
 Project changes persist in Postgres across restarts; `deno task demo --reset`
@@ -64,8 +64,8 @@ What it assembles, and where each piece is documented:
   ([`/docs/identity/permissions`](https://www.udibo.com/docs/identity/permissions))
   — you register `projects:read` and `projects:archive`; a role in one
   organization carries the second one, and the app's features move with it.
-- **A protected API honoring the `permissions` claim, with `POST /api/check` as
-  the scope fallback.** Both styles are here on purpose, one route each;
+- **A protected API honoring the `permissions` claim, with `POST /api/check` for
+  named projects.** The list, detail and archive routes demonstrate both styles;
   [Two ways to authorize](docs/why.md#two-ways-to-authorize-and-when-each-is-right)
   is the whole argument.
 - **A webhook consumer that verifies signatures**
@@ -147,10 +147,12 @@ to connect webhooks. An unset, misspelled, test or production environment still
 requires the secret.
 
 Click **Sign in**: you land on your tenant's hosted sign-in page and bounce back
-authenticated. The dashboard shows your `permissions` claim and active
-organization, the projects the claim gates, an Archive button per project whose
-outcome differs by organization, and — once a delivery arrives — the
-team-activity feed.
+authenticated. The workspace shows your active organization. Projects opens a
+list; each project has a detail page with an Archive confirmation only when
+allowed. Settings shows your team and invitations; Activity shows organization
+updates once webhook deliveries arrive. In development, Projects and project
+details have a collapsed panel showing your permissions and how the access
+decision works.
 
 ## Deploy it
 

@@ -17,9 +17,9 @@ that answer "may this person use this feature at all".
 
 The one staleness this starter does contain is **its own copy**. The BFF
 resolves your user once in the sign-in callback and stores that projection in
-the session, so the claim the dashboard renders on `/` is as old as the sign-in
-— re-read it rather than trusting it. The API routes above never touch that
-copy: they read the introspection response for the request in hand.
+the session, so the developer panel's session projection is as old as the
+sign-in — re-read it rather than trusting it. The API routes above never touch
+that copy: they read the introspection response for the request in hand.
 
 **But a claim is only an answer about a scope**, and this is the trap the route
 has to handle. When the credential carries `org_id`, the permission set was
@@ -41,6 +41,14 @@ The organization it names is what makes this the right instrument — not
 freshness, which the introspected claim already has. Use this whenever the
 question names a specific organization or resource.
 
+**`GET /api/projects/:projectId` checks the named organization too.** It
+requires the read permission, hides unknown and non-member projects behind the
+same 404, then checks both read and archive access for that project's own
+organization. A read grant scoped to Acme cannot reveal another organization's
+project. `canArchive` comes from the live archive check, so the detail page does
+not offer an action merely because the current credential can archive elsewhere.
+The archive endpoint checks again when the person confirms.
+
 The claim's shape follows your people's memberships and their current pick, and
 it is worth knowing before you read a `permissions` array and wonder where a
 role went:
@@ -53,7 +61,7 @@ role went:
 | No memberships           | Tenant-wide roles only                                                                                     |
 
 **Picking one is this app's own link.** `oauth2/server.ts` lists `organization`
-in the BFF's `forwardedParams`, so the dashboard's "Act in this organization" is
+in the BFF's `forwardedParams`, so the organization switcher uses
 `/auth/login?organization=<slug>` — a same-origin link that re-mints the
 credential through the authorization request and lands the person back here.
 Nobody is sent to your tenant's `/organizations` page to pick. The parameter is
@@ -79,7 +87,8 @@ unavailable organization identically — by sending the browser back to
 `/auth/callback` with an `error`, where the BFF's default is a `400` JSON body
 **on your own origin**: a dead end with nothing to click. `onCallbackError` in
 `oauth2/server.ts` turns that into `/?organization-switch=unavailable`, which
-the dashboard renders as a sentence saying what to do next.
+the root redirect preserves on `/app/projects`. The workspace renders a sentence
+saying what to do next.
 
 Picking one is not a substitute for asking. The claim still answers for one
 organization at a time, so `POST /api/check` stays the instrument whenever the
@@ -267,3 +276,20 @@ The root middleware uses `requestLogger()` from `@udibo/oauth2/hono/log`.
 Request and response lines retain paths and parameter names while redacting
 every query value, including callback `code` and `state`. Configure proxy and
 tracing logs separately.
+
+## Product pages and developer diagnostics
+
+The public landing renders its heading and sign-in link on the server. A cookie
+redirects `/` into `/app/projects`; `/app` sends visitors without one to sign-in
+and preserves their destination. Cookie presence helps navigation only. API
+routes continue to authenticate and authorize every request.
+
+Signed-in pages load after hydration. A stale cookie presents a sign-in link
+when the session is gone. Loading, empty, error and retry states sit alongside
+the content they affect; writes retain input on failure and prevent duplicate
+submission. Destructive actions require confirmation and move focus back into
+the page after their controls disappear.
+
+Technical diagnostics live in the collapsed developer panel, enabled only by
+`APP_ENV=development`. An unset or other environment hides it. Its permission
+badges describe the session projection; they do not authorize API requests.

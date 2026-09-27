@@ -51,3 +51,15 @@ export function detailOf(body: unknown, fallback: string): string {
   const detail = (body as { detail?: unknown } | null)?.detail;
   return typeof detail === "string" ? detail : fallback;
 }
+
+/** Maps stable application refusal codes to product copy, with a context-specific fallback. */
+export function problemFor(body: unknown, fallback: string): string {
+  const code = (body as { code?: unknown } | null)?.code;
+  if (code === "project_read_forbidden") {
+    return "You cannot read this project. Ask an administrator if you need access.";
+  }
+  if (code === "archive_forbidden") {
+    return "You cannot archive this project. Ask an owner or administrator.";
+  }
+  return fallback;
+}
