@@ -25,6 +25,7 @@ import {
   Button,
   CardHeader,
   Code,
+  EmptyState,
   Input,
   Label,
   Select,
@@ -336,16 +337,29 @@ function Projects(
   );
 }
 
-function Activity({ entries }: { entries: ActivityEntry[] }) {
+function Activity(
+  { entries, connected }: {
+    entries: ActivityEntry[];
+    connected: boolean | null;
+  },
+) {
   return (
     <section className="rounded-lg border border-border bg-surface-raised">
       <CardHeader
         title="Team activity"
-        description="Every row here arrived as a signed webhook delivery from your tenant and was verified before it was stored."
+        description="Updates from your team’s organizations."
       />
       <div className="px-4 py-4">
         {entries.length === 0
-          ? <p className="text-sm text-ink-muted">Nothing yet.</p>
+          ? (
+            <EmptyState
+              headingLevel={3}
+              title={connected === false
+                ? "Connect webhooks to see activity"
+                : "No activity yet"}
+              description="Team updates will appear here."
+            />
+          )
           : (
             <ul className="divide-y divide-border border-y border-border">
               {entries.map((entry) => (
@@ -388,6 +402,9 @@ export default function Dashboard(
   const [listing, setListing] = useState<ProjectsBody | null>(null);
   const [refusal, setRefusal] = useState<RefusedBody | null>(null);
   const [activity, setActivity] = useState<ActivityEntry[]>([]);
+  const [webhooksConnected, setWebhooksConnected] = useState<boolean | null>(
+    null,
+  );
   const [members, setMembers] = useState<Record<string, Member[]>>({});
   const [notice, setNotice] = useNotice();
   const announce = useAnnounce();
@@ -412,7 +429,12 @@ export default function Dashboard(
     });
     callApi("/api/activity").then((result) => {
       if (result.status === 200) {
-        setActivity((result.body as { activity: ActivityEntry[] }).activity);
+        const body = result.body as {
+          activity: ActivityEntry[];
+          webhooksConnected: boolean;
+        };
+        setActivity(body.activity);
+        setWebhooksConnected(body.webhooksConnected);
       }
     });
   }, [isAuthenticated]);
@@ -525,7 +547,7 @@ export default function Dashboard(
             }
           )}
       />
-      <Activity entries={activity} />
+      <Activity entries={activity} connected={webhooksConnected} />
     </>
   );
 }

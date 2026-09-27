@@ -3,8 +3,7 @@
  * from `@udibo/oauth2/testing`. They start the app as a subprocess configured
  * the way the README configures it, on a throwaway database created on
  * `DATABASE_URL`'s server, and drive its sign-in, its API and its webhook
- * consumer. The organization screens call the tenant's organization API,
- * which the fake does not model; test them against a real tenant.
+ * consumer. The fake also models the organization API used by the demo.
  *
  * @module
  */
@@ -465,4 +464,66 @@ describe("the b2b-saas app", () => {
       401,
     );
   });
+});
+
+Deno.test("refuses every webhook delivery when development has no signing secret", async () => {
+  const { code, stdout, stderr } = await new Deno.Command(Deno.execPath(), {
+    args: [
+      "eval",
+      `
+      const { default: app } = await import("./routes/webhooks/main.ts");
+      const response = await app.request("/udibo", { method: "POST", body: "{}" });
+      console.log(JSON.stringify({ status: response.status, body: await response.json() }));
+    `,
+    ],
+    cwd: import.meta.dirname,
+    env: {
+      APP_ENV: "development",
+      OTEL_DENO: "false",
+      APP_ORIGIN: "http://127.0.0.1:1",
+      UDIBO_ISSUER: "http://127.0.0.1:1",
+      UDIBO_CLIENT_ID: "webhook-test",
+      UDIBO_CLIENT_SECRET: "webhook-test-secret",
+      UDIBO_WEBHOOK_SECRET: "",
+    },
+    stdout: "piped",
+    stderr: "piped",
+  }).output();
+  assertEquals(code, 0, new TextDecoder().decode(stderr));
+  assertEquals(JSON.parse(new TextDecoder().decode(stdout)), {
+    status: 401,
+    body: { error: "invalid_signature" },
+  });
+});
+
+Deno.test("refuses app startup without a webhook secret outside explicit development", async () => {
+  for (
+    const environment of ["", "test", "production", "staging", "Development"]
+  ) {
+    const { code, stderr } = await new Deno.Command(Deno.execPath(), {
+      args: [
+        "eval",
+        environment === ""
+          ? 'await import("./main.ts")'
+          : 'await import("./config.ts")',
+      ],
+      cwd: import.meta.dirname,
+      env: {
+        APP_ENV: environment,
+        OTEL_DENO: "false",
+        APP_ORIGIN: "http://127.0.0.1:1",
+        UDIBO_ISSUER: "http://127.0.0.1:1",
+        UDIBO_CLIENT_ID: "boot-test",
+        UDIBO_CLIENT_SECRET: "boot-test-secret",
+        UDIBO_WEBHOOK_SECRET: "",
+      },
+      stdout: "null",
+      stderr: "piped",
+    }).output();
+    assertEquals(code, 1, `APP_ENV=${environment}`);
+    assertStringIncludes(
+      new TextDecoder().decode(stderr),
+      "UDIBO_WEBHOOK_SECRET is not set",
+    );
+  }
 });

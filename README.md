@@ -1,10 +1,50 @@
-# b2b-saas
+# B2B SaaS starter
 
-A small, cloneable **multi-organization SaaS** on
-[Juniper](https://github.com/udibo/juniper) (SSR React on Deno), signed in
-against a **Udibo Identity tenant** through its real protocol surface. It is a
-starting point, not a product: five features, its own Postgres, and a `data/`
-directory of example rows you replace with yours.
+A multi-organization project workspace on Deno, React and Postgres. Try the app
+without an account, then connect your own identity tenant and replace the sample
+projects with your product's data.
+
+## Try it locally
+
+With Deno and Docker installed, run these commands from your copy:
+
+```bash
+deno install
+```
+
+```bash
+docker compose up -d
+```
+
+```bash
+deno task demo
+```
+
+Open the printed loopback URL and choose **Sign in**. The task builds the app,
+creates a separate `b2b_saas_demo` database, applies its migrations, and runs
+against a local stand-in Udibo Identity tenant. No account or client credentials
+are needed.
+
+| Persona         | What to try                                                                                                         |
+| --------------- | ------------------------------------------------------------------------------------------------------------------- |
+| `ada` (default) | Owner in Acme and member in Initech. Archive a project in Acme, switch to Initech, and see the same action refused. |
+| `grace`         | Admin in Acme. Manage teammates; archiving is refused.                                                              |
+| `alan`          | Member in Acme. Read projects; invitations and archiving are refused.                                               |
+| `newbie`        | No memberships. Create an organization to get started.                                                              |
+
+Stop the task with Ctrl-C and run `deno task demo grace` to switch person.
+Project changes persist in Postgres across restarts; `deno task demo --reset`
+recreates only the demo database. Identity changes, such as new organizations or
+invitations, reset on restart. For a custom `DATABASE_URL`, the task appends
+`_demo` to its literal database name, which must be 1–58 UTF-8 bytes. It never
+resets the database your configuration names.
+
+The stand-in signs in as the selected person without a password or consent
+screen. It models the organization API, but sends no email or webhook
+deliveries; team activity stays empty. Connecting a real tenant below gives you
+those integrations.
+
+## What you get
 
 What it assembles, and where each piece is documented:
 
@@ -64,17 +104,16 @@ One more step is not in the dashboard at all, because granting one of your roles
 inside an organization is that **organization's manager's** job rather than
 yours — you define the vocabulary, they decide who gets what. So start this app,
 sign in as the end user you just made, and make two organizations from the
-dashboard's own **Create organization** form. Then follow **one** of them to
-_Roles and settings on your tenant_ and use that page's **App access** section
-to grant yourself the `projects:archive` role. That grant is what makes the two
-`/api/projects/:id/archive` outcomes differ, and it is the demonstration this
-starter is built around — without it both calls answer the same way. It is also
-the one organization job this app cannot do for you, which is why that link is
-still there.
-
-The dashboard's **Directory → Organizations** screen creates organizations and
-edits their settings, but it has no App access section; that grant exists only
-on the end-user organization page.
+dashboard's own **Create organization** form. Grant yourself the
+`projects:archive` application role in **one** organization through the tenant's
+organization API, using your own signed-in credential:
+`POST /api/organizations/{id}/members/{userId}/roles`. See
+[Organizations, from your own screens](docs/why.md#organizations-from-your-own-screens)
+and the
+[organization API guide](https://www.udibo.com/docs/identity/organizations) for
+the request and required manager tier. The starter has no App access control
+yet. The role in one organization is what makes archiving succeed there and be
+refused in the other.
 
 Then start a database and create the tables. `compose.yaml` runs Postgres
 locally, and `DATABASE_URL` in `.env` already points at it; to use another
@@ -101,15 +140,17 @@ deno task dev    # http://localhost:8007
 `APP_ORIGIN` and `DATABASE_URL` are set in `.env` for local development.
 `APP_ORIGIN` must be the origin your redirect URI is registered under;
 `DATABASE_URL` is the Postgres this app keeps its own data in — its projects and
-its activity feed, never anything of your tenant's. All six values are read at
-startup, so a missing one fails the boot rather than the first request that
-needed it.
+its activity feed, never anything of your tenant's. Required values are checked
+at startup. Only with `APP_ENV=development` may `UDIBO_WEBHOOK_SECRET` be
+absent: then the webhook route refuses every delivery and Activity prompts you
+to connect webhooks. An unset, misspelled, test or production environment still
+requires the secret.
 
-Click **Sign in with your Udibo Identity tenant**: you land on your tenant's
-hosted sign-in page and bounce back authenticated. The dashboard shows your
-`permissions` claim and active organization, the projects the claim gates, an
-Archive button per project whose outcome differs by organization, and — once a
-delivery arrives — the team-activity feed.
+Click **Sign in**: you land on your tenant's hosted sign-in page and bounce back
+authenticated. The dashboard shows your `permissions` claim and active
+organization, the projects the claim gates, an Archive button per project whose
+outcome differs by organization, and — once a delivery arrives — the
+team-activity feed.
 
 ## Deploy it
 

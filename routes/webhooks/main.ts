@@ -22,6 +22,7 @@ import { readSignedDelivery } from "@/udibo/webhook.ts";
 const app = new Hono<AppEnv>();
 
 app.post("/udibo", async (c) => {
+  if (!UDIBO_WEBHOOK_SECRET) return c.json({ error: "invalid_signature" }, 401);
   const delivery = await readSignedDelivery(c.req.raw, UDIBO_WEBHOOK_SECRET);
   if (!delivery) return c.json({ error: "invalid_signature" }, 401);
   await recordDelivery(delivery);
