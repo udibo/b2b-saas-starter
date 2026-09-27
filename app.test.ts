@@ -472,8 +472,16 @@ Deno.test("refuses every webhook delivery when development has no signing secret
       "eval",
       `
       const { default: app } = await import("./routes/webhooks/main.ts");
-      const response = await app.request("/udibo", { method: "POST", body: "{}" });
-      console.log(JSON.stringify({ status: response.status, body: await response.json() }));
+      const results = [];
+      for (const headers of [undefined, {
+        "udibo-webhook-id": crypto.randomUUID(),
+        "udibo-webhook-timestamp": String(Math.floor(Date.now() / 1000)),
+        "udibo-webhook-signature": "v1,invalid",
+      }]) {
+        const response = await app.request("/udibo", { method: "POST", headers, body: "{}" });
+        results.push({ status: response.status, body: await response.json().catch(() => null) });
+      }
+      console.log(JSON.stringify(results));
     `,
     ],
     cwd: import.meta.dirname,
@@ -490,10 +498,10 @@ Deno.test("refuses every webhook delivery when development has no signing secret
     stderr: "piped",
   }).output();
   assertEquals(code, 0, new TextDecoder().decode(stderr));
-  assertEquals(JSON.parse(new TextDecoder().decode(stdout)), {
-    status: 401,
-    body: { error: "invalid_signature" },
-  });
+  assertEquals(JSON.parse(new TextDecoder().decode(stdout)), [
+    { status: 401, body: { error: "invalid_signature" } },
+    { status: 401, body: { error: "invalid_signature" } },
+  ]);
 });
 
 Deno.test("refuses app startup without a webhook secret outside explicit development", async () => {
