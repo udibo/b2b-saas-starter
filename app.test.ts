@@ -504,7 +504,7 @@ Deno.test("refuses app startup without a webhook secret outside explicit develop
       args: [
         "eval",
         environment === ""
-          ? 'await import("./main.ts")'
+          ? 'await import("./main.ts"); Deno.exit(0);'
           : 'await import("./config.ts")',
       ],
       cwd: import.meta.dirname,
