@@ -49,7 +49,7 @@ import { type Context, Hono } from "hono";
 
 import type { HonoResourceServerVariables } from "@udibo/oauth2/hono/resource-server";
 
-import { APP_ORIGIN } from "@/config.ts";
+import { APP_ORIGIN, UDIBO_WEBHOOK_SECRET } from "@/config.ts";
 import { activityFor } from "@/data/activity.ts";
 import { archiveProject, findProject, projectsFor } from "@/data/projects.ts";
 import {
@@ -205,6 +205,7 @@ app.get("/projects", async (c) => {
 app.get("/activity", async (c) => {
   const memberships = await listMemberships(authorization(c));
   return c.json({
+    webhooksConnected: Boolean(UDIBO_WEBHOOK_SECRET),
     activity: await activityFor(
       memberships.map((membership: Membership) => membership.org_id),
     ),

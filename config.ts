@@ -6,12 +6,13 @@
  * @module
  */
 
+import { getEnv } from "@udibo/juniper/utils/env";
+
 function requiredEnv(name: string): string {
-  const value = Deno.env.get(name);
+  const value = getEnv(name);
   if (!value) {
     throw new Error(
-      `${name} is not set. See the README: point this app at your Udibo ` +
-        `tenant before starting it.`,
+      `${name} is not set. Run deno task demo, or follow the README to connect a Udibo Identity tenant.`,
     );
   }
   return value;
@@ -36,11 +37,13 @@ export const UDIBO_CLIENT_SECRET: string = requiredEnv("UDIBO_CLIENT_SECRET");
 /**
  * The `whsec_…` signing secret of the webhook endpoint pointed at
  * `{APP_ORIGIN}/webhooks/udibo`. Shown once when you register the endpoint,
- * and again from the endpoint's page.
+ * and again from the endpoint's page. Optional only with APP_ENV=development;
+ * while absent, the webhook route refuses every delivery.
  */
-export const UDIBO_WEBHOOK_SECRET: string = requiredEnv(
-  "UDIBO_WEBHOOK_SECRET",
-);
+export const UDIBO_WEBHOOK_SECRET: string | undefined =
+  getEnv("APP_ENV") === "development"
+    ? getEnv("UDIBO_WEBHOOK_SECRET") || undefined
+    : requiredEnv("UDIBO_WEBHOOK_SECRET");
 
 /**
  * The Postgres database this app stores its own data in. `compose.yaml` runs
