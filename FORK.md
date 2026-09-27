@@ -2,9 +2,8 @@
 
 ## Get a copy
 
-Choose **Use this template** on
-[udibo/b2b-saas-starter](https://github.com/udibo/b2b-saas-starter) to start a
-repository of your own, or clone it:
+This repository is private during beta. If you have access, clone it to start
+your project:
 
 ```bash
 git clone https://github.com/udibo/b2b-saas-starter.git my-app
@@ -30,8 +29,6 @@ which is when a compromised one is most often caught, while taking `@udibo/*`
 releases the day they ship; the second gives the build the local `node_modules`
 its Tailwind toolchain loads a native addon from. This repository's CI runs the
 same install, check, build and `deno task test` on every change.
-
-Then follow the [README](README.md) to point it at your tenant.
 
 Try `deno task demo`, then follow the [README](README.md) to connect your
 tenant.
