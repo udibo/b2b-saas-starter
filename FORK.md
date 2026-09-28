@@ -33,6 +33,39 @@ same install, check, build and `deno task test` on every change.
 Try `deno task demo`, then follow the [README](README.md) to connect your
 tenant.
 
+## Make it look like yours
+
+- **`brand.ts`** owns the product name, tagline, support address and page-title
+  helper. The API realm is derived from the name and remains safe for headers.
+- **`components/logo.tsx`** is the inline mark; it follows the surrounding text
+  color through `currentColor`.
+- **`public/favicon.svg`** is the browser-tab icon.
+- **The `@theme` block in `main.css`** owns the palette and font stacks. Keep
+  the system-dark and explicit `.dark` overrides in sync when changing colors.
+  `components/ui.test.tsx` checks contrast in both themes.
+
+The theme follows the visitor's OS setting. To pin light or dark, export
+`htmlProps = { className: "light" }` or `htmlProps = { className: "dark" }` from
+`routes/main.tsx`.
+
+## First edit
+
+In your standalone copy, change `APP_NAME` and `TAGLINE` in `brand.ts`, replace
+both marks, and change the accent in `main.css` in all three palette blocks. Add
+`routes/app/help.tsx` for your team's help page, using `pageTitle` and
+`PageHeader` so it has a product title and one heading. The `/app` navigation
+guard covers it; keep sensitive data behind an authorized `/api` route.
+
+Run `deno task check`, `deno task build`, and `deno task test`. Open the
+landing, Projects, and your Help page at desktop and mobile sizes in both
+themes. Check the browser titles, tab icon, support link, keyboard focus, and an
+unavailable project. A signed-out request to `/app/help` should redirect to
+sign-in with that page as its return destination.
+
+After connecting your tenant, remove the demo-only files listed below and run
+the same checks, build and tests again. Keep the fake-tenant tests: they verify
+your application independently of the optional demo launcher.
+
 ## Rename
 
 - **The service name.** `OTEL_SERVICE_NAME` in `.env` is
@@ -52,11 +85,12 @@ tenant.
   and generate yours with `deno task db:generate initial`. Keep one shape from
   `data/activity.ts`: webhook deliveries deduplicate on the **delivery** id, not
   the event id.
-- **`routes/index.tsx`.** The dashboard is a demonstration of what the claim and
-  `/api/check` answer. Replace it with your product.
-- **The two `/api/projects` routes.** They exist to show the two ways to
-  authorize side by side. Keep whichever your routes need, and the rule each one
-  encodes.
+- **`routes/index.tsx` and `routes/app/`.** The first is the public landing; the
+  second contains Projects, project details, Activity, organizations and
+  Settings. Replace these with your product pages.
+- **The `/api/projects` routes.** The list uses scoped permissions; detail and
+  archive ask about the named project's organization. Preserve each boundary
+  while replacing the example domain.
 
 ## Delete once you have a tenant
 
@@ -84,7 +118,10 @@ come with the fork. They start the app against a fake tenant from
 `@udibo/oauth2/testing`, on a throwaway database created on `DATABASE_URL`'s
 server, and cover sign-in, the claim-gated project list, the archive check and
 the webhook consumer. They need a running Postgres — `docker compose up -d` —
-and nothing else. Grow them with your routes.
+and nothing else. `components/pages.test.tsx` tests loading, failures, retries,
+empty states, duplicate submissions and keyboard focus. Its API transport is
+scoped to each React tree through `ApiContext`; it never replaces global fetch.
+Grow these tests with your routes.
 
 The fake answers what an app asks a tenant for — sign-in, introspection,
 UserInfo, memberships and `/api/check` — and Udibo runs one contract suite
@@ -113,9 +150,10 @@ data/
   projects.ts        # this app's domain rows, on Postgres
   activity.ts        # the webhook-fed feed, and the delivery-id dedupe
 routes/
-  main.ts            # root server middleware (logging)
+  main.ts            # logging, cookie presence and development-panel loader
   main.tsx           # root layout — <OAuth2Provider> wraps the app
-  index.tsx          # the dashboard
+  index.tsx          # public landing; index.ts redirects existing sessions into /app
+  app/               # workspace pages and the signed-out navigation guard
   invitation.tsx     # the invitation landing the emails open  -> /invitation
   invitation.ts      # its loader: who is asking, and where they may be sent next
   auth/main.ts       # the BFF's browser endpoints        -> /auth/*

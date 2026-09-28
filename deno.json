@@ -33,7 +33,7 @@
     },
     "test": {
       "description": "Runs this app's own tests against a fake tenant. Needs a Postgres at DATABASE_URL, which the tests create a throwaway database on: docker compose up -d. DENO_SERVE_ADDRESS is set so .env's development listener cannot pin the fake tenant to the port the dev server uses.",
-      "command": "DENO_SERVE_ADDRESS=tcp:127.0.0.1:0 deno test -P=test --env-file app.test.ts brand.test.ts components/ui.test.tsx demo.test.ts"
+      "command": "DENO_SERVE_ADDRESS=tcp:127.0.0.1:0 deno test -P=test --env-file app.test.ts brand.test.ts components/ui.test.tsx components/pages.test.tsx demo.test.ts"
     },
     "check": {
       "description": "Checks the code for errors, formatting, and runs the linter.",

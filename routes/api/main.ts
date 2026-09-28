@@ -180,6 +180,7 @@ app.get("/projects", async (c) => {
   if (!user?.permissions.includes("projects:read")) {
     return c.json({
       error: "forbidden",
+      code: "project_read_forbidden",
       detail:
         "Your permissions claim does not include projects:read. Ask an administrator of your tenant for a role that carries it.",
       permissions: user?.permissions ?? [],
@@ -212,6 +213,44 @@ app.get("/activity", async (c) => {
   });
 });
 
+app.get("/projects/:projectId", async (c) => {
+  const { user } = resourceServer.getContext(c);
+  const mayRead = user?.permissions.includes("projects:read") === true;
+  if (!mayRead) {
+    return c.json({
+      error: "forbidden",
+      code: "project_read_forbidden",
+      detail: "You cannot read this project.",
+    }, 403);
+  }
+  const selected = await findProject(c.req.param("projectId"));
+  const memberships = await listMemberships(authorization(c));
+  if (
+    !selected ||
+    !memberships.some((membership) =>
+      membership.org_id === selected.organizationId
+    )
+  ) {
+    return c.json({ error: "not_found", detail: "No such project." }, 404);
+  }
+  const access = await checkPermissions(
+    authorization(c),
+    ["projects:read", "projects:archive"],
+    { type: "organization", id: selected.organizationId },
+  );
+  if (!access["projects:read"]) {
+    return c.json({
+      error: "forbidden",
+      code: "project_read_forbidden",
+      detail: "You cannot read this project.",
+    }, 403);
+  }
+  return c.json({
+    project: selected,
+    canArchive: Boolean(access["projects:archive"]),
+  });
+});
+
 app.post("/projects/:projectId/archive", async (c) => {
   const project = await findProject(c.req.param("projectId"));
   const memberships = await listMemberships(authorization(c));
@@ -230,6 +269,7 @@ app.post("/projects/:projectId/archive", async (c) => {
   if (!results["projects:archive"]) {
     return c.json({
       error: "forbidden",
+      code: "archive_forbidden",
       detail:
         "You do not hold projects:archive in that organization. The tenant answered live, so a role granted a moment ago would already count.",
       decidedBy: "POST /api/check",

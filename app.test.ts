@@ -244,6 +244,7 @@ describe("the b2b-saas app", () => {
       args: ["run", "-P=serve", "--env-file", "main.ts"],
       cwd: import.meta.dirname,
       env: {
+        APP_ENV: "",
         APP_ORIGIN: appOrigin,
         UDIBO_ISSUER: tenant.issuer,
         UDIBO_CLIENT_ID: CLIENT.id,
@@ -351,7 +352,7 @@ describe("the b2b-saas app", () => {
     const html = await page.text();
     assertStringIncludes(
       html,
-      `<title>${escapedHtml(pageTitle("Dashboard"))}</title>`,
+      `<title>${escapedHtml(pageTitle("Welcome"))}</title>`,
     );
     assertStringIncludes(html, '<link rel="icon" href="/favicon.svg"');
 
@@ -400,6 +401,128 @@ describe("the b2b-saas app", () => {
     ]);
     const inA = await api("ada", "/projects", { organizationId: "org-a" });
     assertEquals(projectIds(inA.body), ["org-a-onboarding", "org-a-roadmap"]);
+  });
+
+  it("renders a signed-out landing and guards workspace navigation before JavaScript", async () => {
+    const page = await fetch(`${appOrigin}/`);
+    const html = await page.text();
+    assertStringIncludes(html, 'href="/auth/login"');
+    assertStringIncludes(html, "Plan and track projects with your team.");
+    assertEquals((html.match(/<h1(?:>|\s)/g) ?? []).length, 1);
+    assert(!html.includes("Loading…"));
+    assert(!html.includes("How this page was authorized"));
+    assert(!html.includes("/api/check"));
+    const guarded = await fetch(`${appOrigin}/app/projects?view=active`, {
+      redirect: "manual",
+    });
+    await guarded.body?.cancel();
+    assertEquals(guarded.status, 302);
+    assertEquals(
+      guarded.headers.get("location"),
+      "/auth/login?return_to=%2Fapp%2Fprojects%3Fview%3Dactive",
+    );
+    const missing = await fetch(`${appOrigin}/nope`);
+    assertStringIncludes(await missing.text(), "Page not found");
+  });
+
+  for (
+    const [path, destination] of [
+      ["/app", "/app/projects"],
+      ["/app/settings", "/app/settings/members"],
+    ]
+  ) {
+    it(`redirects the signed-in ${path} entry to its default page`, async () => {
+      tenant.signInAs("ada", { organizationId: "org-a" });
+      const browser = new Browser();
+      const signedIn = await browser.follow(`${appOrigin}/auth/login`);
+      await signedIn.body?.cancel();
+      const response = await browser.fetch(`${appOrigin}${path}`, {
+        redirect: "manual",
+      });
+      await response.body?.cancel();
+      assertEquals(response.status, 302);
+      assertEquals(response.headers.get("location"), destination);
+    });
+  }
+
+  it("keeps a refused organization switch visible after redirecting into the workspace", async () => {
+    tenant.signInAs("ada", { organizationId: "org-a" });
+    const browser = new Browser();
+    const signedIn = await browser.follow(`${appOrigin}/auth/login`);
+    await signedIn.body?.cancel();
+    const landing = await browser.fetch(
+      `${appOrigin}/?organization-switch=unavailable`,
+    );
+    await landing.body?.cancel();
+    assertEquals(landing.status, 302);
+    assertEquals(
+      landing.headers.get("location"),
+      "/app/projects?organization-switch=unavailable",
+    );
+    const workspace = await browser.follow(
+      `${appOrigin}${landing.headers.get("location")}`,
+    );
+    assertStringIncludes(
+      await workspace.text(),
+      "organization is not available",
+    );
+  });
+
+  it("reads project details within the credential scope and checks archive access live", async () => {
+    await api("ada", "/projects");
+    const allowed = await api("ada", "/projects/org-a-roadmap");
+    assertEquals(allowed.status, 200);
+    assertEquals(allowed.body.canArchive, true);
+    const crossOrganization = await api("ada", "/projects/org-b-roadmap", {
+      organizationId: "org-a",
+    });
+    assertEquals(crossOrganization.status, 200);
+    assertEquals(crossOrganization.body.canArchive, false);
+    const unknown = await api("ada", "/projects/missing", {
+      organizationId: "org-a",
+    });
+    assertEquals(unknown.status, 404);
+    const ownOther = await api("ada", "/projects/org-b-roadmap", {
+      organizationId: "org-b",
+    });
+    assertEquals(ownOther.status, 200);
+    assertEquals(ownOther.body.canArchive, false);
+    assertEquals((await api("bob", "/projects/org-a-roadmap")).status, 403);
+    await tenant.addUser({
+      id: "detail-outsider",
+      username: "detail-outsider",
+      permissions: ["projects:read"],
+    });
+    tenant.addMember("org-c", "detail-outsider", { roles: ["member"] });
+    assertEquals((await api("detail-outsider", "/projects")).status, 200);
+    const existingForeign = await api(
+      "detail-outsider",
+      "/projects/org-c-roadmap",
+    );
+    assertEquals(existingForeign.status, 200);
+    assertEquals(
+      (existingForeign.body.project as { id: string }).id,
+      "org-c-roadmap",
+    );
+    assertEquals(await api("ada", "/projects/org-c-roadmap"), unknown);
+  });
+
+  it("does not spend an organization-scoped read permission on another organization's detail", async () => {
+    await tenant.addUser({ id: "scoped-reader", username: "scoped-reader" });
+    tenant.addMember("org-a", "scoped-reader", {
+      roles: ["member"],
+      permissions: ["projects:read"],
+    });
+    tenant.addMember("org-b", "scoped-reader", { roles: ["member"] });
+    const allowed = await api("scoped-reader", "/projects/org-a-roadmap", {
+      organizationId: "org-a",
+    });
+    assertEquals(allowed.status, 200);
+    const refused = await api("scoped-reader", "/projects/org-b-roadmap", {
+      organizationId: "org-a",
+    });
+    assertEquals(refused.status, 403);
+    assertEquals(refused.body.code, "project_read_forbidden");
   });
 
   it("archives only where the tenant answers that the person holds projects:archive", async () => {
@@ -534,4 +657,30 @@ Deno.test("refuses app startup without a webhook secret outside explicit develop
       "UDIBO_WEBHOOK_SECRET is not set",
     );
   }
+});
+
+Deno.test("hides developer diagnostics when APP_ENV is unset", async () => {
+  const { code, stdout, stderr } = await new Deno.Command(Deno.execPath(), {
+    args: [
+      "eval",
+      'Deno.env.delete("APP_ENV"); const { loader } = await import("./routes/main.ts"); console.log(JSON.stringify(loader({ request: new Request("http://127.0.0.1/") })));',
+    ],
+    cwd: import.meta.dirname,
+    env: {
+      APP_ENV: "",
+      APP_ORIGIN: "http://127.0.0.1:1",
+      UDIBO_ISSUER: "http://127.0.0.1:1",
+      UDIBO_CLIENT_ID: "loader-test",
+      UDIBO_CLIENT_SECRET: "loader-test-secret",
+      UDIBO_WEBHOOK_SECRET: "whsec_bG9hZGVyLXRlc3Q",
+      OTEL_DENO: "false",
+    },
+    stdout: "piped",
+    stderr: "piped",
+  }).output();
+  assertEquals(code, 0, new TextDecoder().decode(stderr));
+  assertEquals(JSON.parse(new TextDecoder().decode(stdout)), {
+    hasSession: false,
+    isDevelopment: false,
+  });
 });

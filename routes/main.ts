@@ -1,13 +1,8 @@
-/**
- * Root server middleware. Kept thin — request logging only. The integration
- * lives in the nested route groups: `routes/auth/` (the BFF), `routes/api/`
- * (this app's own API), and `routes/webhooks/` (the signature-verifying
- * consumer). Sign-in itself lives on your tenant's hosted pages, not here.
- *
- * @module
- */
-
 import { Hono } from "hono";
+import type { RouteLoaderArgs } from "@udibo/juniper";
+import { getEnv } from "@udibo/juniper/utils/env";
+import { carriesSession } from "@/auth-navigation.ts";
+import type { AppSettings } from "@/components/app-context.tsx";
 import type { AppEnv } from "@udibo/juniper/server";
 import { requestLogger } from "@udibo/oauth2/hono/log";
 
@@ -16,3 +11,10 @@ const app = new Hono<AppEnv>();
 app.use(requestLogger());
 
 export default app;
+
+export function loader({ request }: RouteLoaderArgs): AppSettings {
+  return {
+    hasSession: carriesSession(request),
+    isDevelopment: getEnv("APP_ENV") === "development",
+  };
+}

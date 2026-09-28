@@ -6,8 +6,67 @@ import { Client } from "@udibo/juniper/client";
 export const client = new Client({
   path: "/",
   main: await import("./routes/main.tsx"),
+  server: {
+    loader: true,
+  },
   index: () => import("./routes/index.tsx"),
+  serverIndex: {
+    loader: true,
+  },
+  catchall: () => import("./routes/[...].tsx"),
   children: [
+    {
+      path: "app",
+      main: () => import("./routes/app/main.tsx"),
+      index: () => import("./routes/app/index.tsx"),
+      serverIndex: {
+        loader: true,
+      },
+      children: [
+        {
+          path: "activity",
+          main: () => import("./routes/app/activity.tsx"),
+        },
+        {
+          path: "organizations",
+          index: () => import("./routes/app/organizations/index.tsx"),
+          children: [
+            {
+              path: "new",
+              main: () => import("./routes/app/organizations/new.tsx"),
+            },
+          ],
+        },
+        {
+          path: "projects",
+          index: () => import("./routes/app/projects/index.tsx"),
+          children: [
+            {
+              path: ":projectId",
+              main: () => import("./routes/app/projects/[projectId].tsx"),
+            },
+          ],
+        },
+        {
+          path: "settings",
+          main: () => import("./routes/app/settings/main.tsx"),
+          index: () => import("./routes/app/settings/index.tsx"),
+          serverIndex: {
+            loader: true,
+          },
+          children: [
+            {
+              path: "members",
+              main: () => import("./routes/app/settings/members.tsx"),
+            },
+            {
+              path: "organization",
+              main: () => import("./routes/app/settings/organization.tsx"),
+            },
+          ],
+        },
+      ],
+    },
     {
       path: "invitation",
       main: () => import("./routes/invitation.tsx"),
