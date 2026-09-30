@@ -347,6 +347,14 @@ describe("the b2b-saas app", () => {
   const projectIds = (body: Record<string, unknown>) =>
     (body.projects as { id: string }[]).map((project) => project.id).sort();
 
+  it("serves health checks without authentication even with an unrelated Host", async () => {
+    const response = await fetch(`${appOrigin}/healthz`, {
+      headers: { host: "health.example" },
+    });
+    assertEquals(response.status, 200);
+    assertEquals(await response.text(), "ok");
+  });
+
   it("names itself from brand.ts in its page title and its API realm, and serves its favicon", async () => {
     const page = await fetch(`${appOrigin}/`);
     const html = await page.text();

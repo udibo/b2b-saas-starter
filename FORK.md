@@ -111,6 +111,14 @@ import them. Keep `app.test.ts` and its fake-tenant tests.
 - **`routes/invitation.*`.** The landing your tenant's invitation emails open,
   and the check that it only ever sends a person to this app's own pages.
 
+## Production configuration
+
+Put development secrets in `.env.local`; keep `.env` limited to non-secret local
+defaults. Production uses environment variables and `deno task serve:prod`.
+Preserve `/healthz`, the container's unprivileged user and its health check.
+`production.test.ts` exercises the production task with a failing test loader
+and verifies that its private error details do not reach the response.
+
 ## Tests
 
 Keep `app.test.ts`: `deno task test` runs this starter's own tests, and they
