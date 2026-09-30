@@ -106,14 +106,50 @@ export type AcceptOutcome =
   }
   | { status: "invalid" | "expired" | "wrong-account" };
 
+/**
+ * A pre-subject invitation: an offer to an address that had no account when it
+ * was made. It expires; an aged-out one keeps its slot until withdrawn, so a
+ * roster shows it as expired rather than dropping it.
+ */
+export interface OrganizationInvitation {
+  id: string;
+  email: string;
+  role: string;
+  expiresAt: string;
+  acceptedAt: string | null;
+}
+
+/**
+ * One role an invitation may offer, as the tenant names it: the built-in tiers
+ * and your own application roles. An application role carries the `id` that
+ * {@linkcode grantMemberRole} takes; a built-in tier is a constant with no row
+ * and carries none, so it is a slug for offers and nothing to grant.
+ */
+export interface RoleOption {
+  id?: string;
+  slug: string;
+  name: string;
+}
+
+/** An application-role grant inside an organization, as the tenant stored it. */
+export interface RoleAssignment {
+  id: string;
+  subjectId: string;
+  roleId: string | null;
+  builtInRole: string | null;
+  scopeType: string;
+  scopeId: string;
+}
+
 /** A refusal the caller caused, for this app to render as an answer. */
 export interface TenantRefusal {
   status: number;
   /**
-   * The tenant's own sentence, safe to show the person. It never says which
-   * organizations exist: below the read tier every refusal is the same `404`,
-   * whether the id was malformed, unknown, another tenant's, or simply one the
-   * caller does not belong to.
+   * The tenant's own sentence, for logs and for a developer reading the
+   * answer — not for the screen, since it names ids, tenants and grants. It
+   * never says which organizations exist: below the read tier every refusal is
+   * the same `404`, whether the id was malformed, unknown, another tenant's, or
+   * simply one the caller does not belong to.
    */
   detail: string;
 }
@@ -133,8 +169,8 @@ export class TenantApiError extends Error {
 
 const CALLER_CAUSED = new Set([400, 403, 404, 409, 429]);
 
-interface MemberPage {
-  data: OrganizationMember[];
+interface Page<T> {
+  data: T[];
   cursors: { next: string | null; prev: string | null };
   hasMore: boolean;
 }
@@ -161,7 +197,14 @@ async function answered<T>(
       : { authorization, "content-type": "application/json" },
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
   });
-  if (response.ok) return { ok: true, value: await response.json() as T };
+  if (response.ok) {
+    return {
+      ok: true,
+      value: response.status === 204
+        ? undefined as T
+        : await response.json() as T,
+    };
+  }
   const text = await response.text();
   if (!CALLER_CAUSED.has(response.status)) {
     throw new TenantApiError(`${method} ${path}`, response.status);
@@ -295,19 +338,30 @@ export function inviteToOrganization(
  * @throws {TenantApiError} when the tenant refuses for a reason the caller
  * cannot cause
  */
-export async function listOrganizationMembers(
+export function listOrganizationMembers(
   authorization: string,
   organizationId: string,
 ): Promise<TenantWrite<OrganizationMember[]>> {
-  const found: OrganizationMember[] = [];
+  return everyPage<OrganizationMember>(
+    authorization,
+    `/api/organizations/${encodeURIComponent(organizationId)}/members`,
+  );
+}
+
+async function everyPage<T>(
+  authorization: string,
+  path: string,
+  query: URLSearchParams = new URLSearchParams(),
+): Promise<TenantWrite<T[]>> {
+  const found: T[] = [];
   let cursor: string | null = null;
   do {
-    const query: string = cursor ? `?cursor=${encodeURIComponent(cursor)}` : "";
-    const page: TenantWrite<MemberPage> = await answered<MemberPage>(
+    const params = new URLSearchParams(query);
+    if (cursor) params.set("cursor", cursor);
+    const search = params.size > 0 ? `?${params}` : "";
+    const page: TenantWrite<Page<T>> = await answered<Page<T>>(
       "GET",
-      `/api/organizations/${
-        encodeURIComponent(organizationId)
-      }/members${query}`,
+      `${path}${search}`,
       authorization,
     );
     if (!page.ok) return page;
@@ -315,6 +369,194 @@ export async function listOrganizationMembers(
     cursor = page.value.hasMore ? page.value.cursors.next : null;
   } while (cursor);
   return { ok: true, value: found };
+}
+
+function organizationPath(organizationId: string, rest = ""): string {
+  return `/api/organizations/${encodeURIComponent(organizationId)}${rest}`;
+}
+
+/**
+ * Renames the organization or changes its handle, as the caller. The tenant
+ * refuses with the `404` an unknown organization gets unless the caller's own
+ * accepted membership there is `owner` or `admin`, and with `409` when the new
+ * handle is already taken in your tenant.
+ *
+ * @throws {TenantApiError} when the tenant refuses for a reason the caller
+ * cannot cause
+ */
+export function updateOrganization(
+  authorization: string,
+  organizationId: string,
+  input: { name?: string; slug?: string },
+): Promise<TenantWrite<Organization>> {
+  return answered<Organization>(
+    "PATCH",
+    organizationPath(organizationId),
+    authorization,
+    input,
+  );
+}
+
+/**
+ * Deletes the organization, as the caller. Owner tier only: an `admin` is
+ * refused `403`, anybody below the manager tier the uniform `404`, and an
+ * organization that still holds a role on something in your tenant `409`.
+ *
+ * @throws {TenantApiError} when the tenant refuses for a reason the caller
+ * cannot cause
+ */
+export function deleteOrganization(
+  authorization: string,
+  organizationId: string,
+): Promise<TenantWrite<void>> {
+  return answered<void>(
+    "DELETE",
+    organizationPath(organizationId),
+    authorization,
+  );
+}
+
+/**
+ * The roles an invitation to the organization may name — the built-in tiers
+ * and your application roles, by slug and name. Managers only: below `owner`
+ * or `admin` the tenant answers the same `404` an unknown organization gets.
+ *
+ * @throws {TenantApiError} when the tenant refuses for a reason the caller
+ * cannot cause
+ */
+export function listMemberRoles(
+  authorization: string,
+  organizationId: string,
+): Promise<TenantWrite<RoleOption[]>> {
+  return answered<RoleOption[]>(
+    "GET",
+    organizationPath(organizationId, "/member-roles"),
+    authorization,
+  );
+}
+
+/**
+ * Ends one `(organization, role, person)` grant, as the caller. A person holds
+ * one row per role, and any remaining row keeps them a member, so removing a
+ * person means revoking every role the roster lists for them — which is what
+ * this app's `DELETE /api/organizations/:id/members/:userId` does. The tenant
+ * refuses the organization's last owner with `409`, and revoking `owner`
+ * additionally requires the caller to hold it, refused `403`. Managers only,
+ * else the uniform `404`.
+ *
+ * @throws {TenantApiError} when the tenant refuses for a reason the caller
+ * cannot cause
+ */
+export function revokeMembership(
+  authorization: string,
+  organizationId: string,
+  userId: string,
+  role: string,
+): Promise<TenantWrite<void>> {
+  return answered<void>(
+    "DELETE",
+    organizationPath(
+      organizationId,
+      `/members/${encodeURIComponent(userId)}/${encodeURIComponent(role)}`,
+    ),
+    authorization,
+  );
+}
+
+/**
+ * Grants one of your application roles, by its id, to a member who has already
+ * accepted, counting inside this organization only. Managers only; a pending
+ * member, a non-member, an unknown user and a role the organization cannot see
+ * all answer the same `404`.
+ *
+ * @throws {TenantApiError} when the tenant refuses for a reason the caller
+ * cannot cause
+ */
+export function grantMemberRole(
+  authorization: string,
+  organizationId: string,
+  userId: string,
+  roleId: string,
+): Promise<TenantWrite<RoleAssignment>> {
+  return answered<RoleAssignment>(
+    "POST",
+    organizationPath(
+      organizationId,
+      `/members/${encodeURIComponent(userId)}/roles`,
+    ),
+    authorization,
+    { roleId },
+  );
+}
+
+/**
+ * Takes an application role a member holds in this organization away again.
+ * Managers only; a role the member does not hold here answers `404`.
+ *
+ * @throws {TenantApiError} when the tenant refuses for a reason the caller
+ * cannot cause
+ */
+export function revokeMemberRole(
+  authorization: string,
+  organizationId: string,
+  userId: string,
+  roleId: string,
+): Promise<TenantWrite<void>> {
+  return answered<void>(
+    "DELETE",
+    organizationPath(
+      organizationId,
+      `/members/${encodeURIComponent(userId)}/roles/${
+        encodeURIComponent(roleId)
+      }`,
+    ),
+    authorization,
+  );
+}
+
+/**
+ * The organization's open invitations to addresses that had no account when
+ * they were invited, following the cursor to the end: unaccepted ones, expired
+ * included, since an aged-out offer keeps its slot until it is withdrawn. An
+ * offer to an address that already has an account is a pending membership row
+ * instead, which neither this nor the roster lists. Managers only, else the
+ * uniform `404`.
+ *
+ * @throws {TenantApiError} when the tenant refuses for a reason the caller
+ * cannot cause
+ */
+export function listOrganizationInvitations(
+  authorization: string,
+  organizationId: string,
+): Promise<TenantWrite<OrganizationInvitation[]>> {
+  return everyPage<OrganizationInvitation>(
+    authorization,
+    organizationPath(organizationId, "/invitations"),
+    new URLSearchParams({ status: "unaccepted" }),
+  );
+}
+
+/**
+ * Withdraws an open invitation, freeing its address to be invited again.
+ * Managers only; an invitation that is not this organization's open one
+ * answers `404`.
+ *
+ * @throws {TenantApiError} when the tenant refuses for a reason the caller
+ * cannot cause
+ */
+export function withdrawInvitation(
+  authorization: string,
+  organizationId: string,
+  invitationId: string,
+): Promise<TenantWrite<void>> {
+  return answered<void>(
+    "DELETE",
+    organizationPath(
+      organizationId,
+      `/invitations/${encodeURIComponent(invitationId)}`,
+    ),
+    authorization,
+  );
 }
 
 /**

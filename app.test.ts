@@ -8,7 +8,12 @@
  * @module
  */
 
-import { assert, assertEquals, assertStringIncludes } from "@std/assert";
+import {
+  assert,
+  assertEquals,
+  assertFalse,
+  assertStringIncludes,
+} from "@std/assert";
 import { afterAll, beforeAll, describe, it } from "@std/testing/bdd";
 import { Client } from "pg";
 
@@ -234,6 +239,32 @@ describe("the b2b-saas app", () => {
     });
     tenant.addMember("org-b", "ada", { roles: ["member"] });
     tenant.addMember("org-a", "bob", { roles: ["member"] });
+    tenant.addOrganization({ id: "org-d", slug: "d", name: "Org D" });
+    tenant.addOrganization({ id: "org-e", slug: "e", name: "Org E" });
+    await tenant.addUser({ id: "owen", username: "owen" });
+    await tenant.addUser({ id: "amy", username: "amy" });
+    await tenant.addUser({ id: "mel", username: "mel" });
+    await tenant.addUser({ id: "dual", username: "dual" });
+    for (const organizationId of ["org-d", "org-e"]) {
+      tenant.addMember(organizationId, "owen", { roles: ["owner", "member"] });
+      tenant.addMember(organizationId, "amy", { roles: ["admin"] });
+      tenant.addMember(organizationId, "mel", { roles: ["member"] });
+    }
+    tenant.addMember("org-d", "dual", { roles: ["member", "admin"] });
+    tenant.addMember("org-d", "amy", { roles: ["admin", "member"] });
+    await tenant.addUser({
+      id: "trio",
+      username: "trio",
+      email: "trio@example.test",
+    });
+    tenant.addMember("org-d", "trio", { roles: ["member"] });
+    await tenant.addUser({
+      id: "quad",
+      username: "quad",
+      email: "quad@example.test",
+    });
+    tenant.addMember("org-d", "quad", { roles: ["member"] });
+    tenant.defineOrganizationRole({ slug: "teammate", name: "Teammate" });
 
     const databaseUrl = new URL(Deno.env.get("DATABASE_URL")!);
     await onDatabaseServer(`CREATE DATABASE "${databaseName}"`);
@@ -285,7 +316,7 @@ describe("the b2b-saas app", () => {
   async function api(
     userId: string,
     path: string,
-    options: { organizationId?: string; method?: string } = {},
+    options: { organizationId?: string; method?: string; body?: unknown } = {},
   ): Promise<{ status: number; body: Record<string, unknown> }> {
     const token = await tenant.issueAccessToken({
       clientId: CLIENT.id,
@@ -294,7 +325,15 @@ describe("the b2b-saas app", () => {
     });
     const response = await fetch(`${appOrigin}/api${path}`, {
       method: options.method ?? "GET",
-      headers: { authorization: `Bearer ${token}` },
+      headers: options.body === undefined
+        ? { authorization: `Bearer ${token}` }
+        : {
+          authorization: `Bearer ${token}`,
+          "content-type": "application/json",
+        },
+      ...(options.body === undefined
+        ? {}
+        : { body: JSON.stringify(options.body) }),
     });
     const text = await response.text();
     return { status: response.status, body: text ? JSON.parse(text) : {} };
@@ -562,6 +601,322 @@ describe("the b2b-saas app", () => {
       method: "POST",
     });
     assertEquals(response.status, 404);
+  });
+
+  const organizationsOf = async (userId: string) =>
+    (await api(userId, "/organizations")).body.organizations as {
+      id: string;
+      name: string;
+    }[];
+
+  it("lets a manager rename the organization, and answers a plain member as for one that does not exist", async () => {
+    const renamed = await api("amy", "/organizations/org-d", {
+      method: "PATCH",
+      body: { name: "Org Delta" },
+    });
+    assertEquals(renamed.status, 200);
+    assertEquals(
+      (renamed.body.organization as { name: string }).name,
+      "Org Delta",
+    );
+    const refused = await api("mel", "/organizations/org-d", {
+      method: "PATCH",
+      body: { name: "Mine now" },
+    });
+    const unknown = await api("mel", "/organizations/org-nope", {
+      method: "PATCH",
+      body: { name: "Mine now" },
+    });
+    assertEquals([refused.status, unknown.status], [404, 404]);
+    assertEquals(refused.body, unknown.body);
+    assertEquals(
+      (await organizationsOf("mel")).find((o) => o.id === "org-d")?.name,
+      "Org Delta",
+      "the rename reached the tenant, and a member's own listing shows it",
+    );
+  });
+
+  it("deletes an organization only for its owner", async () => {
+    const asAdmin = await api("amy", "/organizations/org-e", {
+      method: "DELETE",
+    });
+    assertEquals(asAdmin.status, 403);
+    assertStringIncludes(asAdmin.body.detail as string, "owner");
+    assert(
+      (await organizationsOf("owen")).some((o) => o.id === "org-e"),
+      "the refused delete wrote nothing",
+    );
+    const asOwner = await api("owen", "/organizations/org-e", {
+      method: "DELETE",
+    });
+    assertEquals(asOwner.status, 204);
+    assert(!(await organizationsOf("owen")).some((o) => o.id === "org-e"));
+  });
+
+  it("lists the invitation vocabulary to managers only", async () => {
+    const asManager = await api("amy", "/organizations/org-d/member-roles");
+    assertEquals(asManager.status, 200);
+    assert(
+      (asManager.body.roles as { slug: string }[]).some((role) =>
+        role.slug === "member"
+      ),
+    );
+    const asMember = await api("mel", "/organizations/org-d/member-roles");
+    assertEquals(asMember.status, 404);
+    assertEquals(asMember.body.error, "refused_by_tenant");
+  });
+
+  it("withdraws an open invitation, and a plain member can neither list nor withdraw one", async () => {
+    const invited = await api("amy", "/organizations/org-d/invitations", {
+      method: "POST",
+      body: { email: "pending@example.test", role: "member" },
+    });
+    assertEquals(invited.status, 201);
+    const listed = await api("amy", "/organizations/org-d/invitations");
+    assertEquals(listed.status, 200);
+    const invitation =
+      (listed.body.invitations as { id: string; email: string }[]).find((
+        entry,
+      ) => entry.email === "pending@example.test");
+    assert(invitation, "the invitation just sent is listed as open");
+    const path = `/organizations/org-d/invitations/${invitation.id}`;
+    assertEquals(
+      (await api("mel", "/organizations/org-d/invitations")).status,
+      404,
+    );
+    assertEquals((await api("mel", path, { method: "DELETE" })).status, 404);
+    assertEquals((await api("amy", path, { method: "DELETE" })).status, 204);
+    const after = await api("amy", "/organizations/org-d/invitations");
+    assert(
+      !(after.body.invitations as { id: string }[]).some((entry) =>
+        entry.id === invitation.id
+      ),
+      "a withdrawn invitation is no longer open",
+    );
+    assertEquals((await api("amy", path, { method: "DELETE" })).status, 404);
+  });
+
+  const rolesOf = async (
+    viewer: string,
+    organizationId: string,
+    userId: string,
+  ) =>
+    ((await api(viewer, `/organizations/${organizationId}/members`)).body
+      .members as { userId: string; role: string }[])
+      .filter((member) => member.userId === userId)
+      .map((member) => member.role)
+      .sort();
+
+  it("removes a person by revoking every membership row they hold", async () => {
+    assertEquals(await rolesOf("amy", "org-d", "dual"), ["admin", "member"]);
+    const removed = await api("amy", "/organizations/org-d/members/dual", {
+      method: "DELETE",
+    });
+    assertEquals(
+      [removed.status, removed.body.code],
+      [200, "higher_tier_offer_unswept"],
+      "an admin can never check the owner slug, so an admin's removal always says the owner tier went unswept",
+    );
+    assertEquals(
+      await rolesOf("amy", "org-d", "dual"),
+      [],
+      "one row per role, and any row left keeps them a member — so Remove must take every row",
+    );
+    assertEquals(
+      (await api("dual", "/organizations/org-d/members")).status,
+      404,
+    );
+    assertEquals(
+      (await api("amy", "/organizations/org-d/members/dual", {
+        method: "DELETE",
+      })).status,
+      404,
+    );
+  });
+
+  it("refuses a manager removing themself, leaving every row they hold intact", async () => {
+    assertEquals(await rolesOf("amy", "org-d", "amy"), ["admin", "member"]);
+    const refused = await api("amy", "/organizations/org-d/members/amy", {
+      method: "DELETE",
+    });
+    assertEquals(refused.status, 400);
+    assertEquals(refused.body.code, "self_removal");
+    assertEquals(
+      await rolesOf("amy", "org-d", "amy"),
+      ["admin", "member"],
+      "revoking the row they manage with first would strand the rest, so nothing is touched",
+    );
+  });
+
+  it("sweeps a pending offer when removing a person, so they cannot accept their way back in", async () => {
+    const offered = await api("amy", "/organizations/org-d/invitations", {
+      method: "POST",
+      body: { email: "trio@example.test", role: "teammate" },
+    });
+    assertEquals(offered.status, 201);
+    assertEquals(
+      (offered.body.outcome as { status: string }).status,
+      "membership",
+      "an address with an account gets a pending membership row, which the roster never lists",
+    );
+    const before = await api("trio", "/offers");
+    assertEquals((before.body.offers as unknown[]).length, 1);
+    const offerId = (before.body.offers as { id: string }[])[0].id;
+    const removed = await api("amy", "/organizations/org-d/members/trio", {
+      method: "DELETE",
+    });
+    assertEquals(
+      [removed.status, removed.body.code],
+      [200, "higher_tier_offer_unswept"],
+      "the teammate offer is swept below; the owner tier an admin cannot check is what the code names",
+    );
+    assertEquals(await rolesOf("amy", "org-d", "trio"), []);
+    assertEquals(
+      (await api("trio", "/offers")).body.offers,
+      [],
+      "the pending row went with the accepted ones; left behind, accepting it would rejoin them",
+    );
+    const accepted = await api("trio", `/offers/${offerId}/accept`, {
+      method: "POST",
+    });
+    assertEquals(accepted.body.status, "invalid");
+    assertEquals(await rolesOf("amy", "org-d", "trio"), []);
+  });
+
+  it("answers honestly when an admin removes a person holding a pending owner offer", async () => {
+    const offered = await api("owen", "/organizations/org-d/invitations", {
+      method: "POST",
+      body: { email: "quad@example.test", role: "owner" },
+    });
+    assertEquals(offered.status, 201);
+    const removed = await api("amy", "/organizations/org-d/members/quad", {
+      method: "DELETE",
+    });
+    assertEquals(
+      [removed.status, removed.body.code],
+      [200, "higher_tier_offer_unswept"],
+      "an admin is refused the owner slug whether or not an offer exists, so the relay says it could not sweep that tier rather than claiming a clean removal",
+    );
+    assertEquals(await rolesOf("amy", "org-d", "quad"), []);
+    const offers = (await api("quad", "/offers")).body.offers as {
+      id: string;
+      roleName: string;
+    }[];
+    assertEquals(offers.map((offer) => offer.roleName), ["Owner"]);
+    const accepted = await api("quad", `/offers/${offers[0].id}/accept`, {
+      method: "POST",
+    });
+    assertEquals(
+      accepted.body.status,
+      "accepted",
+      "the consequence the answer warns about: the offer still stands, and only an owner removing them closes it",
+    );
+    assertEquals(await rolesOf("amy", "org-d", "quad"), ["owner"]);
+  });
+
+  it("stops at an owner row an admin may not revoke, leaving the person whole", async () => {
+    assertEquals(await rolesOf("amy", "org-d", "owen"), ["member", "owner"]);
+    const refused = await api("amy", "/organizations/org-d/members/owen", {
+      method: "DELETE",
+    });
+    assertEquals(refused.status, 403);
+    assertEquals(
+      await rolesOf("amy", "org-d", "owen"),
+      ["member", "owner"],
+      "owner rows go first, so the refusal happens before any other row is revoked",
+    );
+    assertEquals(
+      (await api("mel", "/organizations/org-d/members/owen", {
+        method: "DELETE",
+      })).status,
+      404,
+    );
+  });
+
+  it("encodes every path segment it forwards, so a crafted id cannot reach another tenant verb", async () => {
+    const asRole = await api(
+      "amy",
+      "/organizations/org-d/members/mel/member%3Fx",
+      {
+        method: "DELETE",
+      },
+    );
+    assertEquals(
+      asRole.status,
+      404,
+      "unencoded, `member?x` would become a query string and the tenant would revoke mel's member row",
+    );
+    assertEquals(await rolesOf("amy", "org-d", "mel"), ["member"]);
+    const asOrganization = await api("amy", "/organizations/org-d%3Fx", {
+      method: "PATCH",
+      body: { name: "Hijacked" },
+    });
+    assertEquals(asOrganization.status, 404);
+    assertEquals(
+      (await organizationsOf("amy")).find((o) => o.id === "org-d")?.name,
+      "Org Delta",
+      "unencoded, `org-d?x` would address org-d itself and rename it",
+    );
+  });
+
+  it("lists only unaccepted invitations, so an accepted one leaves the list", async () => {
+    const invited = await api("amy", "/organizations/org-d/invitations", {
+      method: "POST",
+      body: { email: "later@example.test", role: "member" },
+    });
+    assertEquals(invited.status, 201);
+    const invitationId =
+      (invited.body.outcome as { invitation: { id: string } }).invitation.id;
+    await tenant.addUser({
+      id: "later",
+      username: "later",
+      email: "later@example.test",
+    });
+    const offers = await api("later", "/offers");
+    assertEquals(
+      (offers.body.offers as { id: string }[]).map((offer) => offer.id),
+      [invitationId],
+    );
+    const accepted = await api("later", `/offers/${invitationId}/accept`, {
+      method: "POST",
+    });
+    assertEquals(accepted.body.status, "accepted");
+    const listed = await api("amy", "/organizations/org-d/invitations");
+    assertFalse(
+      (listed.body.invitations as { id: string }[]).some((entry) =>
+        entry.id === invitationId
+      ),
+      "an accepted invitation is spent; listing it as open would offer a withdrawal of nothing",
+    );
+  });
+
+  it("removes a member, who then reads the organization as one that does not exist", async () => {
+    assertEquals(
+      (await api("mel", "/organizations/org-d/members")).status,
+      200,
+    );
+    assertEquals(
+      (await api("mel", "/organizations/org-d/members/owen/owner", {
+        method: "DELETE",
+      })).status,
+      404,
+    );
+    assertEquals(
+      (await api("amy", "/organizations/org-d/members/mel/member", {
+        method: "DELETE",
+      })).status,
+      204,
+    );
+    assertEquals(
+      (await api("mel", "/organizations/org-d/members")).status,
+      404,
+    );
+    const roster = await api("amy", "/organizations/org-d/members");
+    assert(
+      !(roster.body.members as { userId: string }[]).some((member) =>
+        member.userId === "mel"
+      ),
+    );
   });
 
   it("records a signed delivery once, however often it is retried, for the organization's members to read", async () => {

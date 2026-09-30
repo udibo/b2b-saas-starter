@@ -52,13 +52,8 @@ Deno.test("production startup hides server errors and serves a tenant-independen
       "B2B_TEST_LOCAL_ENV_FILE_SENTINEL=loaded\n",
     );
     await Deno.writeTextFile(
-      `${fixture}/main.ts`,
+      `${fixture}/guard.ts`,
       `
-      import { createServer } from "@udibo/juniper/server";
-      import { client } from "${new URL("main.tsx", source).href}";
-      import * as root from "${new URL("routes/main.ts", source).href}";
-      import * as index from "${new URL("routes/index.ts", source).href}";
-      import health from "${new URL("routes/healthz.ts", source).href}";
       if (Deno.env.get("B2B_TEST_ENV_FILE_SENTINEL") || Deno.env.get("B2B_TEST_LOCAL_ENV_FILE_SENTINEL")) {
         throw new Error("Production startup loaded an env file");
       }
@@ -66,13 +61,55 @@ Deno.test("production startup hides server errors and serves a tenant-independen
         console.error("${outboundMarker}", String(input instanceof Request ? input.url : input));
         return Promise.reject(new Error("${outboundMarker}"));
       };
+    `,
+    );
+    await Deno.writeTextFile(
+      `${fixture}/main.ts`,
+      `
+      import "./guard.ts";
+      import { createServer } from "@udibo/juniper/server";
+      import { client } from "${new URL("main.tsx", source).href}";
+      import * as root from "${new URL("routes/main.ts", source).href}";
+      import * as index from "${new URL("routes/index.ts", source).href}";
+      import * as api from "${new URL("routes/api/main.ts", source).href}";
+      import * as app from "${new URL("routes/app/main.ts", source).href}";
+      import * as appIndex from "${
+        new URL("routes/app/index.ts", source).href
+      }";
+      import * as settingsIndex from "${
+        new URL("routes/app/settings/index.ts", source).href
+      }";
+      import * as auth from "${new URL("routes/auth/main.ts", source).href}";
+      import * as health from "${new URL("routes/healthz.ts", source).href}";
+      import * as invitation from "${
+        new URL("routes/invitation.ts", source).href
+      }";
+      import * as webhooks from "${
+        new URL("routes/webhooks/main.ts", source).href
+      }";
       const server = createServer("${
         new URL("main.ts", source).href
       }", client, {
         path: "/",
         main: { ...root, loader() { throw new Error("${marker}"); } },
         index,
-        children: [{ path: "healthz", main: { default: health } }],
+        children: [
+          { path: "api", main: api },
+          {
+            path: "app",
+            main: app,
+            index: appIndex,
+            children: [
+              { path: "organizations" },
+              { path: "projects" },
+              { path: "settings", index: settingsIndex },
+            ],
+          },
+          { path: "auth", main: auth },
+          { path: "healthz", main: health },
+          { path: "invitation", main: invitation },
+          { path: "webhooks", main: webhooks },
+        ],
       });
       Deno.serve(server.fetch);
     `,

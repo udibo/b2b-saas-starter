@@ -80,7 +80,13 @@ export function AppShell() {
     );
   }
   return (
-    <WorkspaceContext.Provider value={{ organizations, active }}>
+    <WorkspaceContext.Provider
+      value={{
+        organizations,
+        active,
+        userId: typeof user?.sub === "string" ? user.sub : null,
+      }}
+    >
       <div className="mx-auto flex w-full max-w-7xl flex-1 flex-col md:flex-row">
         <aside className="flex w-64 shrink-0 flex-col gap-6 border-r border-border p-6 max-md:hidden">
           <a href="/" className="flex items-center gap-2 font-semibold">
