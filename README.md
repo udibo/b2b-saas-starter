@@ -127,14 +127,24 @@ docker compose up -d
 deno task db:migrate
 ```
 
-And start the app:
+Create an untracked `.env.local` file with your tenant configuration:
+
+```dotenv
+UDIBO_ISSUER=https://<your-tenant-id>.udibo.com
+UDIBO_CLIENT_ID=<application id>
+UDIBO_CLIENT_SECRET=<client secret>
+UDIBO_WEBHOOK_SECRET=<signing secret>
+```
+
+Keep secrets in `.env.local`; `.env` contains only local development defaults.
+The development and migration tasks load both files, with `.env.local` taking
+precedence. Environment variables you already exported take precedence over both
+files. `.env.local` is excluded from Git and the container image.
+
+Then start the app at `http://localhost:8007`:
 
 ```bash
-UDIBO_ISSUER=https://<your-tenant-id>.udibo.com \
-UDIBO_CLIENT_ID=<application id> \
-UDIBO_CLIENT_SECRET=<client secret> \
-UDIBO_WEBHOOK_SECRET=<signing secret — it already starts with whsec_> \
-deno task dev    # http://localhost:8007
+deno task dev
 ```
 
 `APP_ORIGIN` and `DATABASE_URL` are set in `.env` for local development.
@@ -177,6 +187,7 @@ docker run --rm -e DATABASE_URL=<postgres url> b2b-saas deno task db:migrate
 
 ```bash
 docker run -p 8007:8007 \
+  -e APP_ENV=production \
   -e APP_ORIGIN=https://app.example.com \
   -e UDIBO_ISSUER=https://<your-tenant-id>.udibo.com \
   -e UDIBO_CLIENT_ID=<application id> \
@@ -186,14 +197,18 @@ docker run -p 8007:8007 \
   b2b-saas
 ```
 
-`.dockerignore` keeps `.env` out of the image, so a value you forget to set
-fails the boot rather than falling back to the development default in `.env`.
+The image runs as the unprivileged `deno` user. Its health check calls
+`/healthz`, which returns `ok` without contacting your tenant or database.
+`serve:prod` sets production mode and loads no env files; `.dockerignore` keeps
+both `.env` and `.env.local` out of the image. Missing required values fail at
+startup, and unexpected server error details stay out of browser responses.
 
 ### With Deno Deploy
 
-1. Create an app in your Deno Deploy organization and set the six values above
+1. Create an app in your Deno Deploy organization and set the seven values above
    in its environment. `DATABASE_URL` must be a Postgres that Deno Deploy can
-   reach.
+   reach. Set `APP_ENV=production` explicitly; use `deno task serve:prod` as the
+   runtime command.
 2. Build for production:
 
    ```bash

@@ -36,6 +36,10 @@ export const server = createServer(import.meta.url, client, {
       main: await import("./routes/auth/main.ts"),
     },
     {
+      path: "healthz",
+      main: await import("./routes/healthz.ts"),
+    },
+    {
       path: "invitation",
       main: await import("./routes/invitation.ts"),
     },
