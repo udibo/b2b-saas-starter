@@ -19,7 +19,8 @@ import {
 } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import type { ReactElement } from "react";
-import { MemoryRouter } from "react-router";
+import { MemoryRouter, Route, Routes } from "react-router";
+import { AppShell } from "@/components/app-shell.tsx";
 import type { ApiAnswer } from "@/api-client.ts";
 import { type ApiClient, ApiContext } from "./api-context.ts";
 import { LiveRegion } from "./ui.tsx";
@@ -46,6 +47,7 @@ afterEach(() => {
 const active = { id: "acme", name: "Acme", slug: "acme", roles: ["owner"] };
 function workspace(): Workspace {
   return {
+    userId: "ada",
     active,
     organizations: {
       data: { organizations: [active] },
@@ -88,7 +90,14 @@ function mount(
   return result;
 }
 
-const cases = [
+const cases: {
+  name: string;
+  page: ReactElement;
+  path: string;
+  body: unknown;
+  empty: string;
+  also?: Record<string, unknown>;
+}[] = [
   {
     name: "Projects",
     page: <Projects />,
@@ -109,6 +118,7 @@ const cases = [
     path: "/api/organizations/acme/members",
     body: { members: [] },
     empty: "No members to show",
+    also: { "/api/organizations/acme/invitations": { invitations: [] } },
   },
   {
     name: "Invitations",
@@ -243,6 +253,9 @@ describe("workspace page states", () => {
       const first = Promise.withResolvers<ApiAnswer>();
       let calls = 0;
       const result = mount(entry.page, (path) => {
+        if (entry.also && path in entry.also) {
+          return Promise.resolve({ status: 200, body: entry.also[path] });
+        }
         assertEquals(path, entry.path);
         return ++calls === 1
           ? first.promise
@@ -427,12 +440,17 @@ describe("workspace writes", () => {
   it("submits one invitation and keeps the entered address when sending fails", async () => {
     const sent = Promise.withResolvers<ApiAnswer>();
     let writes = 0;
-    const result = mount(<Members />, (_path, init) => {
+    const result = mount(<Members />, (path, init) => {
       if (init?.method === "POST") {
         writes++;
         return sent.promise;
       }
-      return Promise.resolve({ status: 200, body: { members: [] } });
+      return Promise.resolve({
+        status: 200,
+        body: path.endsWith("/invitations")
+          ? { invitations: [] }
+          : { members: [] },
+      });
     });
     try {
       const user = userEvent.setup();
@@ -467,6 +485,642 @@ describe("workspace writes", () => {
     } finally {
       sent.resolve({ status: 502, body: null });
     }
+  });
+
+  const bob = {
+    id: "grant-bob",
+    userId: "bob",
+    role: "member",
+    name: "Bob",
+    email: "bob@example.com",
+    acceptedAt: "2026-09-01T00:00:00.000Z",
+  };
+  const pendingInvitation = {
+    id: "invitation-1",
+    email: "pat@example.com",
+    role: "member",
+    expiresAt: "2999-01-01T00:00:00.000Z",
+    acceptedAt: null,
+  };
+
+  function rosterClient(
+    onDelete: (path: string) => Promise<ApiAnswer>,
+    state: { members: typeof bob[]; invitations: typeof pendingInvitation[] },
+  ): ApiClient["callApi"] {
+    return (path, init) => {
+      if (init?.method === "DELETE") return onDelete(path);
+      return Promise.resolve({
+        status: 200,
+        body: path.endsWith("/invitations")
+          ? { invitations: state.invitations }
+          : { members: state.members },
+      });
+    };
+  }
+
+  it("removes a member once, then moves focus to the heading after the row disappears", async () => {
+    const sent = Promise.withResolvers<ApiAnswer>();
+    const deleted: string[] = [];
+    const state = { members: [bob], invitations: [] };
+    mount(
+      <Members />,
+      rosterClient((path) => {
+        deleted.push(path);
+        return sent.promise;
+      }, state),
+    );
+    try {
+      const user = userEvent.setup();
+      await user.click(
+        await screen.findByRole("button", { name: "Remove Bob" }),
+      );
+      const dialog = screen.getByRole("dialog", { name: "Remove Bob?" });
+      const confirm = within(dialog).getByRole("button", {
+        name: "Remove member",
+      });
+      fireEvent.click(confirm);
+      fireEvent.click(confirm);
+      assertEquals(deleted, ["/api/organizations/acme/members/bob"]);
+      await act(async () => {
+        state.members = [];
+        sent.resolve({ status: 204, body: null });
+        await sent.promise;
+      });
+      await screen.findAllByText("Removed Bob from Acme.");
+      await waitFor(() =>
+        assert(
+          document.activeElement ===
+            screen.getByRole("heading", { name: "Members", level: 1 }),
+        )
+      );
+      assertFalse(screen.queryByRole("button", { name: "Remove Bob" }));
+    } finally {
+      sent.resolve({ status: 502, body: null });
+    }
+  });
+
+  it("removes a person with one control however many roles they hold", async () => {
+    const deleted: string[] = [];
+    const state = {
+      members: [bob, { ...bob, id: "grant-bob-admin", role: "admin" }],
+      invitations: [],
+    };
+    mount(
+      <Members />,
+      rosterClient((path) => {
+        deleted.push(path);
+        state.members = [];
+        return Promise.resolve({ status: 204, body: null });
+      }, state),
+    );
+    const user = userEvent.setup();
+    const remove = await screen.findAllByRole("button", { name: "Remove Bob" });
+    assertEquals(remove.length, 1, "one row and one control per person");
+    assertEquals(screen.getAllByText("Bob").length, 1);
+    assert(screen.getByText("Admin, Member"));
+    await user.click(remove[0]);
+    await user.click(
+      within(screen.getByRole("dialog", { name: "Remove Bob?" })).getByRole(
+        "button",
+        { name: "Remove member" },
+      ),
+    );
+    await screen.findAllByText("Removed Bob from Acme.");
+    assertEquals(
+      deleted,
+      ["/api/organizations/acme/members/bob"],
+      "the person is removed through the per-person route, which revokes every row",
+    );
+  });
+
+  it("keeps a refused removal visible in product words, never the tenant's own sentence", async () => {
+    const state = { members: [bob], invitations: [] };
+    mount(
+      <Members />,
+      rosterClient(
+        () =>
+          Promise.resolve({
+            status: 409,
+            body: {
+              error: "refused_by_tenant",
+              detail:
+                "This is the organization's last owner — make someone else an owner before revoking this membership.",
+            },
+          }),
+        state,
+      ),
+    );
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Remove Bob" }));
+    await user.click(
+      within(screen.getByRole("dialog", { name: "Remove Bob?" })).getByRole(
+        "button",
+        { name: "Remove member" },
+      ),
+    );
+    await screen.findAllByText(
+      "Bob is the only owner of Acme. Make someone else an owner first.",
+    );
+    assertFalse(screen.queryByText(/revoking this membership/));
+    assert(screen.getByRole("button", { name: "Remove Bob" }));
+  });
+
+  it("renders a product sentence for the relay's own 502, not its endpoint and status", async () => {
+    const state = { members: [bob], invitations: [] };
+    mount(
+      <Members />,
+      rosterClient(
+        () =>
+          Promise.resolve({
+            status: 502,
+            body: {
+              error: "bad_gateway",
+              detail: "DELETE /api/organizations/acme/members/bob answered 503",
+            },
+          }),
+        state,
+      ),
+    );
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Remove Bob" }));
+    await user.click(
+      within(screen.getByRole("dialog", { name: "Remove Bob?" })).getByRole(
+        "button",
+        { name: "Remove member" },
+      ),
+    );
+    await screen.findAllByText("Could not remove Bob. Please try again.");
+    assertFalse(screen.queryByText(/answered 503/));
+    assertFalse(screen.queryByText(/\/api\/organizations/));
+  });
+
+  const ada = {
+    id: "grant-ada",
+    userId: "ada",
+    role: "admin",
+    name: "Ada",
+    email: "ada@example.com",
+    acceptedAt: "2026-09-01T00:00:00.000Z",
+  };
+
+  it("says an unswept higher-tier offer still stands, in product words", async () => {
+    const state = { members: [bob], invitations: [] };
+    mount(
+      <Members />,
+      rosterClient(() => {
+        state.members = [];
+        return Promise.resolve({
+          status: 200,
+          body: {
+            code: "higher_tier_offer_unswept",
+            detail:
+              "Every role the member held is revoked, but an offer of a tier you do not hold could not be checked or withdrawn; an owner can.",
+          },
+        });
+      }, state),
+    );
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Remove Bob" }));
+    await user.click(
+      within(screen.getByRole("dialog", { name: "Remove Bob?" })).getByRole(
+        "button",
+        { name: "Remove member" },
+      ),
+    );
+    await screen.findAllByText(
+      "Removed Bob from Acme. If an owner invited them to a higher role, that invitation still stands — ask an owner to remove them too.",
+    );
+    assertFalse(screen.queryByText(/could not be checked/));
+    await waitFor(() =>
+      assertFalse(screen.queryByRole("button", { name: "Remove Bob" }))
+    );
+  });
+
+  it("words a self-removal refusal by its code, and any other 400 as a plain failure", async () => {
+    for (
+      const [body, sentence] of [
+        [
+          { error: "invalid_request", code: "self_removal", detail: "x" },
+          "You cannot remove yourself. Ask another owner or administrator.",
+        ],
+        [
+          {
+            error: "invalid_request",
+            detail: "Name the role to grant by its id.",
+          },
+          "Could not remove Bob. Please try again.",
+        ],
+      ] as const
+    ) {
+      const result = mount(
+        <Members />,
+        rosterClient(
+          () => Promise.resolve({ status: 400, body }),
+          { members: [bob], invitations: [] },
+        ),
+      );
+      const user = userEvent.setup();
+      await user.click(
+        await screen.findByRole("button", { name: "Remove Bob" }),
+      );
+      await user.click(
+        within(screen.getByRole("dialog", { name: "Remove Bob?" })).getByRole(
+          "button",
+          { name: "Remove member" },
+        ),
+      );
+      await screen.findAllByText(sentence);
+      assertFalse(screen.queryByText(/Name the role/));
+      result.unmount();
+      result.container.remove();
+    }
+  });
+
+  it("derives the own row from the session through the real shell, not from a prop", async () => {
+    const client: ApiClient = {
+      callApi: (path) =>
+        Promise.resolve({
+          status: 200,
+          body: path === "/api/organizations"
+            ? { organizations: [active] }
+            : path.endsWith("/invitations")
+            ? { invitations: [] }
+            : { members: [ada, bob] },
+        }),
+      send: () => Promise.resolve({ status: 502, body: null }),
+    };
+    const result = render(
+      <AppContext.Provider value={{ hasSession: true, isDevelopment: false }}>
+        <OAuth2Provider
+          client={browserClient}
+          initialState={{
+            isAuthenticated: true,
+            user: {
+              sub: "ada",
+              permissions: ["projects:read"],
+              organizationId: "acme",
+            },
+          }}
+        >
+          <ApiContext.Provider value={client}>
+            <LiveRegion>
+              <MemoryRouter initialEntries={["/app/settings/members"]}>
+                <Routes>
+                  <Route element={<AppShell />}>
+                    <Route path="/app/settings/members" element={<Members />} />
+                  </Route>
+                </Routes>
+              </MemoryRouter>
+            </LiveRegion>
+          </ApiContext.Provider>
+        </OAuth2Provider>
+      </AppContext.Provider>,
+    );
+    mounted.push(result);
+    await screen.findByRole("button", { name: "Remove Bob" });
+    assertFalse(
+      screen.queryByRole("button", { name: "Remove Ada" }),
+      "the shell hands the page the session's own id, so the signed-in person's row carries no Remove",
+    );
+  });
+
+  it("hides Remove on the signed-in person's own row, whatever they hold", async () => {
+    mount(
+      <Members />,
+      rosterClient(() => Promise.resolve({ status: 502, body: null }), {
+        members: [ada, { ...ada, id: "grant-ada-member", role: "member" }, bob],
+        invitations: [],
+      }),
+    );
+    await screen.findByRole("button", { name: "Remove Bob" });
+    assertFalse(screen.queryByRole("button", { name: "Remove Ada" }));
+    assert(screen.getByText("Admin, Member"));
+  });
+
+  it("reloads the roster after a refused removal, so what was actually revoked shows", async () => {
+    const state = {
+      members: [bob, { ...bob, id: "grant-bob-admin", role: "admin" }],
+      invitations: [],
+    };
+    mount(
+      <Members />,
+      rosterClient(() => {
+        state.members = [bob];
+        return Promise.resolve({
+          status: 403,
+          body: {
+            error: "refused_by_tenant",
+            detail:
+              "Only an owner of this organization can offer or revoke its owner role.",
+          },
+        });
+      }, state),
+    );
+    const user = userEvent.setup();
+    await screen.findByText("Admin, Member");
+    await user.click(screen.getByRole("button", { name: "Remove Bob" }));
+    await user.click(
+      within(screen.getByRole("dialog", { name: "Remove Bob?" })).getByRole(
+        "button",
+        { name: "Remove member" },
+      ),
+    );
+    await screen.findAllByText(
+      "Only an owner can remove Bob, who is an owner here.",
+    );
+    await waitFor(() => assertFalse(screen.queryByText("Admin, Member")));
+    const row = screen.getByText("Bob").closest("tr")?.textContent ?? "";
+    assertStringIncludes(row, "Member");
+    assertFalse(row.includes("Admin"));
+    assert(screen.getByRole("button", { name: "Remove Bob" }));
+  });
+
+  it("words a refused withdrawal without the relay's endpoint or status", async () => {
+    mount(
+      <Members />,
+      rosterClient(
+        () =>
+          Promise.resolve({
+            status: 502,
+            body: {
+              error: "bad_gateway",
+              detail:
+                "DELETE /api/organizations/acme/invitations/invitation-1 answered 503",
+            },
+          }),
+        { members: [bob], invitations: [pendingInvitation] },
+      ),
+    );
+    const user = userEvent.setup();
+    await user.click(
+      await screen.findByRole("button", {
+        name: "Withdraw the invitation to pat@example.com",
+      }),
+    );
+    await user.click(
+      within(
+        screen.getByRole("dialog", {
+          name: "Withdraw the invitation to pat@example.com?",
+        }),
+      ).getByRole("button", { name: "Withdraw invitation" }),
+    );
+    await screen.findAllByText(
+      "Could not withdraw the invitation to pat@example.com. Please try again.",
+    );
+    assertFalse(screen.queryByText(/answered 503/));
+    assertFalse(screen.queryByText(/\/api\/organizations/));
+  });
+
+  it("tells the inviter when the address already holds the role", async () => {
+    const result = mount(<Members />, (path, init) => {
+      if (init?.method === "POST") {
+        return Promise.resolve({
+          status: 409,
+          body: {
+            error: "refused_by_tenant",
+            detail:
+              "That address already holds the role or an unwithdrawn invitation to it; constraint organization_memberships_unique",
+          },
+        });
+      }
+      return Promise.resolve({
+        status: 200,
+        body: path.endsWith("/invitations")
+          ? { invitations: [] }
+          : { members: [] },
+      });
+    });
+    const user = userEvent.setup();
+    await screen.findByRole("heading", { name: "No members to show" });
+    await user.click(
+      within(screen.getByRole("region", { name: "Team members" })).getByRole(
+        "button",
+        { name: "Invite teammate" },
+      ),
+    );
+    await user.type(
+      screen.getByRole("textbox", { name: "Email" }),
+      "teammate@example.com",
+    );
+    const form = result.container.querySelector("form");
+    assert(form);
+    fireEvent.submit(form);
+    await screen.findAllByText(
+      "teammate@example.com already holds that role in Acme, or already has an invitation to it.",
+    );
+    assertFalse(screen.queryByText(/organization_memberships_unique/));
+  });
+
+  it("shows a plain member the roster only, with no manager controls and no invitations request", async () => {
+    const requested: string[] = [];
+    const state = workspace();
+    state.active = { ...active, roles: ["member"] };
+    mount(
+      <Members />,
+      (path) => {
+        requested.push(path);
+        return Promise.resolve({
+          status: 200,
+          body: {
+            members: [bob, {
+              ...bob,
+              id: "grant-olivia",
+              userId: "olivia",
+              name: "Olivia",
+              role: "owner",
+            }],
+          },
+        });
+      },
+      state,
+    );
+    await screen.findByText("Olivia");
+    assertFalse(screen.queryByRole("button", { name: "Invite teammate" }));
+    assertFalse(screen.queryByRole("button", { name: /^Remove / }));
+    assertFalse(screen.queryByRole("columnheader", { name: "Actions" }));
+    assertEquals(requested, ["/api/organizations/acme/members"]);
+  });
+
+  it("offers an admin every manager control except removing an owner", async () => {
+    const state = workspace();
+    state.active = { ...active, roles: ["admin"] };
+    mount(
+      <Members />,
+      rosterClient(() => Promise.resolve({ status: 502, body: null }), {
+        members: [bob, {
+          ...bob,
+          id: "grant-olivia",
+          userId: "olivia",
+          name: "Olivia",
+          role: "owner",
+        }, {
+          ...bob,
+          id: "grant-olivia-member",
+          userId: "olivia",
+          name: "Olivia",
+          role: "member",
+        }],
+        invitations: [pendingInvitation],
+      }),
+      state,
+    );
+    await screen.findByText("Olivia");
+    assert(screen.getByRole("button", { name: "Invite teammate" }));
+    assert(screen.getByRole("button", { name: "Remove Bob" }));
+    assertFalse(screen.queryByRole("button", { name: "Remove Olivia" }));
+    assert(
+      screen.getByRole("button", {
+        name: "Withdraw the invitation to pat@example.com",
+      }),
+    );
+  });
+
+  it("withdraws an invitation once and drops it from the roster", async () => {
+    const sent = Promise.withResolvers<ApiAnswer>();
+    const deleted: string[] = [];
+    const state = { members: [bob], invitations: [pendingInvitation] };
+    mount(
+      <Members />,
+      rosterClient((path) => {
+        deleted.push(path);
+        return sent.promise;
+      }, state),
+    );
+    try {
+      const user = userEvent.setup();
+      await screen.findByText("Invited");
+      await user.click(
+        screen.getByRole("button", {
+          name: "Withdraw the invitation to pat@example.com",
+        }),
+      );
+      const confirm = within(
+        screen.getByRole("dialog", {
+          name: "Withdraw the invitation to pat@example.com?",
+        }),
+      ).getByRole("button", { name: "Withdraw invitation" });
+      fireEvent.click(confirm);
+      fireEvent.click(confirm);
+      assertEquals(deleted, [
+        "/api/organizations/acme/invitations/invitation-1",
+      ]);
+      await act(async () => {
+        state.invitations = [];
+        sent.resolve({ status: 204, body: null });
+        await sent.promise;
+      });
+      await screen.findAllByText("Withdrew the invitation to pat@example.com.");
+      await waitFor(() => assertFalse(screen.queryByText("pat@example.com")));
+    } finally {
+      sent.resolve({ status: 502, body: null });
+    }
+  });
+
+  it("words a failed rename without the relay's endpoint or status", async () => {
+    const result = mount(<OrganizationSettings />, () =>
+      Promise.resolve({
+        status: 502,
+        body: {
+          error: "bad_gateway",
+          detail: "PATCH /api/organizations/acme answered 503",
+        },
+      }));
+    const user = userEvent.setup();
+    const name = screen.getByRole("textbox", { name: "Name" });
+    await user.clear(name);
+    await user.type(name, "Acme Corp");
+    const form = result.container.querySelector("form");
+    assert(form);
+    fireEvent.submit(form);
+    await screen.findAllByText("Could not save the changes. Please try again.");
+    assertFalse(screen.queryByText(/answered 503/));
+    assertFalse(screen.queryByText(/\/api\/organizations/));
+  });
+
+  it("saves an organization rename once and keeps the fields when the handle is taken", async () => {
+    const sent = Promise.withResolvers<ApiAnswer>();
+    const patched: string[] = [];
+    const result = mount(<OrganizationSettings />, (_path, init) => {
+      assertEquals(init?.method, "PATCH");
+      patched.push(String(init?.body));
+      return sent.promise;
+    });
+    try {
+      const user = userEvent.setup();
+      const handle = screen.getByRole("textbox", { name: "Handle" });
+      await user.clear(handle);
+      await user.type(handle, "acme-2");
+      const form = result.container.querySelector("form");
+      assert(form);
+      fireEvent.submit(form);
+      fireEvent.submit(form);
+      assertEquals(patched, ['{"slug":"acme-2"}']);
+      await act(async () => {
+        sent.resolve({ status: 409, body: { error: "refused_by_tenant" } });
+        await sent.promise;
+      });
+      await screen.findByText("This handle is already in use. Choose another.");
+      assertEquals((handle as HTMLInputElement).value, "acme-2");
+      assert(document.activeElement === handle);
+    } finally {
+      sent.resolve({ status: 502, body: null });
+    }
+  });
+
+  it("deletes the organization only after confirmation, and words a refusal without the tenant's ids", async () => {
+    let deletes = 0;
+    mount(<OrganizationSettings />, (_path, init) => {
+      assertEquals(init?.method, "DELETE");
+      deletes++;
+      return Promise.resolve({
+        status: 409,
+        body: {
+          error: "refused_by_tenant",
+          detail:
+            "This organization still holds a role on tenant 0f3c2a1e-6b7d-4c8e-9f01-23456789abcd; revoke or transfer it first.",
+        },
+      });
+    });
+    const user = userEvent.setup();
+    await user.click(
+      screen.getByRole("button", { name: "Delete organization" }),
+    );
+    assertEquals(deletes, 0);
+    await user.click(
+      within(screen.getByRole("dialog", { name: "Delete Acme?" })).getByRole(
+        "button",
+        { name: "Delete organization" },
+      ),
+    );
+    await screen.findAllByText(
+      "This organization still holds access elsewhere, so it cannot be deleted yet. Remove that access first.",
+    );
+    assertFalse(screen.queryByText(/0f3c2a1e/));
+    assertFalse(screen.queryByText(/tenant/));
+    assertEquals(deletes, 1);
+  });
+
+  it("shows organization settings read-only to a plain member and without the danger zone to an admin", () => {
+    const asMember = workspace();
+    asMember.active = { ...active, roles: ["member"] };
+    const result = mount(
+      <OrganizationSettings />,
+      () => Promise.reject(new Error("Unexpected request")),
+      asMember,
+    );
+    assertFalse(screen.queryByRole("textbox", { name: "Name" }));
+    assertFalse(screen.queryByRole("button", { name: "Delete organization" }));
+    assert(screen.getByText("acme"));
+    result.unmount();
+    const asAdmin = workspace();
+    asAdmin.active = { ...active, roles: ["admin"] };
+    mount(
+      <OrganizationSettings />,
+      () => Promise.reject(new Error("Unexpected request")),
+      asAdmin,
+    );
+    assert(screen.getByRole("textbox", { name: "Name" }));
+    assertFalse(screen.queryByRole("button", { name: "Delete organization" }));
   });
 
   it("accepts one invitation and focuses its outcome after removing the action", async () => {

@@ -101,9 +101,17 @@ and read a roster **here**, in this app's own screens. The surface behind them
 is your tenant's own host:
 
 ```
-POST {UDIBO_ISSUER}/api/organizations
-POST {UDIBO_ISSUER}/api/organizations/{id}/invitations
-GET  {UDIBO_ISSUER}/api/organizations/{id}/members
+POST   {UDIBO_ISSUER}/api/organizations
+PATCH  {UDIBO_ISSUER}/api/organizations/{id}
+DELETE {UDIBO_ISSUER}/api/organizations/{id}
+GET    {UDIBO_ISSUER}/api/organizations/{id}/members
+DELETE {UDIBO_ISSUER}/api/organizations/{id}/members/{userId}/{role}
+GET    {UDIBO_ISSUER}/api/organizations/{id}/member-roles
+POST   {UDIBO_ISSUER}/api/organizations/{id}/invitations
+GET    {UDIBO_ISSUER}/api/organizations/{id}/invitations
+DELETE {UDIBO_ISSUER}/api/organizations/{id}/invitations/{invitationId}
+POST   {UDIBO_ISSUER}/api/organizations/{id}/members/{userId}/roles
+DELETE {UDIBO_ISSUER}/api/organizations/{id}/members/{userId}/roles/{roleId}
 ```
 
 **The credential is the signed-in person's own access token** — the same one
@@ -193,8 +201,8 @@ the cookie to decide whether the person is signed in _before_ it renders. With
 to `/auth/login` again, and loops until the browser gives up. `Lax` is what a
 top-level navigation from your tenant can carry; the `x-csrf` header the BFF
 requires on every credentialed request is what stands behind it, and a
-cross-site form post still cannot ride the cookie. The other starters here keep
-`Strict`, because no loader of theirs reads the session off a document request.
+cross-site form post still cannot ride the cookie. `Strict` suits an app that
+never reads the session on a document request; this one does.
 
 **`return_to` on the landing link is data, not an instruction.** Your tenant
 validated it once, against your registered redirect URIs, when the invitation
@@ -204,17 +212,74 @@ and the accept call never sees it. `routes/invitation.ts` **validates it against
 ignore-it choice the API documentation leaves you, made on purpose rather than
 by forgetting.
 
-Everything else about an organization is yours to run from here too. Renaming
-it, withdrawing an offer, revoking a membership, defining the organization's own
-roles and granting one of **your** application roles to a member who has already
-joined are all verbs on the same surface —
-`POST /api/organizations/{id}/members/{userId}/roles` and its `DELETE` twin
-cover the last of those. This starter wires the five it needs; the rest take the
-same token and the same authority tiers, listed in
+The rest of running an organization is the same surface, and this app relays it
+too. **Organization settings** renames the organization and changes its handle
+(`PATCH`, any manager) and deletes it (`DELETE`, owners only — an admin is
+refused `403`, and an organization that still holds a role on something in your
+tenant `409`). **Members** lists invitations beside the roster, withdraws one
+(`DELETE …/invitations/{id}`), and removes a person. Removal is the one relay
+that composes several tenant calls: a person holds **one membership row per
+role** (`owner`, `admin`, `member` are separate grants, and the Invite dialog
+adds a second row when it offers an existing member another role), the roster
+lists one row per **accepted** grant, and any row left keeps them a member. So
+this app's `DELETE /api/organizations/{id}/members/{userId}` reads the roster
+and revokes every accepted row that names the person through
+`DELETE …/members/{userId}/{role}`, owner rows first; the tenant refuses an
+owner row to an admin (`403`) and the last owner to anyone (`409`), and a
+refusal stops the removal there, so an admin reaching for an owner removes
+nothing. Then it goes after what the roster cannot show: a pending offer to the
+same person is a row the tenant would let them accept after they were removed,
+so the relay tries the same `DELETE` for every other role in the tenant's
+vocabulary (`member-roles`, capped at 100 definitions — an offer under a role
+beyond that survives; #1639 covers the platform fix), treating `404` as no such
+offer. A `403` is a tier the caller does not hold, and the tenant answers it
+whether or not an offer exists, so an **admin** removing someone cannot tell if
+an owner offered them the owner role: every role they held is gone, but if such
+an offer was made it still stands and they can accept it and come back as an
+owner. The relay answers `200` with `code: "higher_tier_offer_unswept"` instead
+of `204` in that case, and the page says so and tells the admin to ask an owner
+to remove them too; an owner removing them closes it. The vocabulary is read
+before anything is revoked, so a failure there leaves the person whole. It
+refuses the caller's own id outright (`400`), because revoking the row they
+manage with would strand the rest half-done — the page hides Remove on your own
+row for the same reason. Every one of these relays hands back what the tenant
+answered, and a plain member gets the same `404` for all of them that an unknown
+organization gets. Defining the organization's own roles is the one family left
+unwired; it takes the same token and the same tiers, listed in
 [`/docs/identity/organizations`](https://www.udibo.com/docs/identity/organizations).
-There is no hosted organization page to send your people to: on your tenant's
-host `/organizations` redirects to Udibo's own site, so a link there would take
-them out of your product.
+
+**What the roster cannot show.** The tenant lists accepted rows only, and the
+invitations listing covers offers to addresses that had **no account** when they
+were invited. An offer to an address that already has an account is a pending
+membership row instead — nothing conferred until they accept — and no
+caller-relative read lists those, so a teammate invited by an existing address
+appears nowhere until they accept, and a manager cannot withdraw that offer from
+here except by removing the person, which sweeps it — and only when the person
+is already a member of some tier: an offer to an account that is **not** a
+member cannot be withdrawn from this app at all, because removal answers `404`
+before it looks for offers. The two screens say "invitations", not "everything
+outstanding", for that reason.
+
+**Refusals are worded by this app, never quoted.** A relay's answer carries the
+tenant's own `detail` for you to read in the network tab; the screens map the
+status of each action to a sentence of their own, because the tenant's sentence
+names tenants, grants and ids, and this app's own `502` names the endpoint that
+failed. Neither belongs in front of an end user.
+
+Granting one of **your** application roles to a member who has already joined is
+`POST …/members/{userId}/roles` with `{ "roleId" }`, and its `DELETE` twin takes
+it away; both are relayed here and both are proved by the suite. Your tenant
+gives a screen everything it needs: `member-roles` names each application role
+with the `id` the grant takes (the built-in tiers carry none — they are
+constants, not rows, and nothing to grant), and `GET …/members/{userId}/roles`
+lists what a member already holds here. What this app does not have yet is the
+screen itself, and the reason is the demo: the stand-in tenant `deno task demo`
+runs against models neither of those two answers, and a screen the stand-in
+cannot answer would have to show an error state or invent data. It lands once
+the stand-in models them; until then the README grants the role through the API.
+There is no hosted organization page to send your people to either: on your
+tenant's host `/organizations` redirects to Udibo's own site, so a link there
+would take them out of your product.
 
 **The invitee comes back either way.** The invitation `POST` passes a
 `return_to` of this app's own `APP_ORIGIN`, so the link the tenant emails

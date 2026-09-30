@@ -23,11 +23,38 @@
  *
  * The **organization** routes are a relay: each forwards the caller's own token
  * to the matching endpoint on the tenant's host and hands back what it
- * answered, so this app's own screens create organizations, invite teammates
- * and show a roster instead of sending people to a hosted page for them. They
- * carry no authorization logic of their own and must not grow any — the tenant
- * decides from the caller's accepted membership, which is why none of them
- * takes a user id or a tenant.
+ * answered, so this app's own screens create, rename and delete organizations,
+ * invite teammates and withdraw invitations, show a roster and remove people
+ * from it, and grant or revoke an application role inside one, instead of
+ * sending people to a hosted page for any of it. They carry no authorization
+ * logic of their own and must not grow any — the tenant decides from the
+ * caller's accepted membership, which is why none of them takes a tenant, and
+ * the ids they do take (a member, an invitation, a role) name what the caller
+ * is acting **on**, never who is acting.
+ *
+ * One of them composes several tenant calls: `DELETE
+ * /organizations/:organizationId/members/:userId` removes a **person**. A
+ * person holds one membership row per role, and the roster lists their
+ * accepted rows, so it revokes each of those, owner rows first — a row the
+ * tenant refuses stops it there with that refusal, so an admin reaching for an
+ * owner removes nothing. A pending offer to the same person is a row the roster
+ * does not list and nothing caller-relative does, and it would let them accept
+ * their way back in, so it then tries `DELETE …/members/:userId/:role` for
+ * every other role the tenant's vocabulary names (`member-roles`, which lists
+ * at most 100 definitions — an offer under a role beyond that survives the
+ * sweep; #1639 covers the platform fix). A `404` means no such offer. A `403`
+ * means a tier the caller does not hold — an admin asking about an `owner`
+ * offer — and the tenant answers it whether or not an offer exists, so the
+ * relay cannot tell: it answers `200` with `code: "higher_tier_offer_unswept"`
+ * instead of `204`, because every held role is gone but a pending owner offer,
+ * if one was made, still stands and the person can accept it and come back as
+ * an owner. Only an owner removing them closes that. The vocabulary is read
+ * before any row is revoked, so a failure there leaves the person whole and
+ * the request retryable. It refuses the caller's own id with `400` and
+ * `code: "self_removal"` before touching anything, since revoking the row they
+ * manage with would strand the rest. The per-role
+ * `DELETE …/members/:userId/:role` underneath it is the tenant's own verb,
+ * relayed as it is.
  *
  * `/offers` and `/offers/:offerId/accept` are the invitee's half of that, and
  * what `routes/invitation.tsx` is built on. Accepting answers a `200` whose
@@ -37,9 +64,12 @@
  * refusal of this app's own invention would tell the person something the
  * tenant did not say.
  *
- * A refusal the caller can cause comes back with the tenant's own status and
- * `detail` for the UI to render. Anything else raises
- * {@linkcode TenantApiError} and this app answers `502`: the person cannot fix
+ * A refusal the caller can cause comes back with the tenant's own status, and
+ * its `detail` for a developer reading the response — the screens word every
+ * refusal themselves from the status, because the tenant's sentence names ids,
+ * tenants and grants that belong nowhere near an end user. Anything else
+ * raises {@linkcode TenantApiError} and this app answers `502`, whose `detail`
+ * names the endpoint that failed for the same reader: the person cannot fix
  * it and must not be told they can.
  *
  * @module
@@ -62,13 +92,21 @@ import {
   acceptOffer,
   checkPermissions,
   createOrganization,
+  deleteOrganization,
+  grantMemberRole,
   inviteToOrganization,
+  listMemberRoles,
   listMemberships,
   listOffers,
+  listOrganizationInvitations,
   listOrganizationMembers,
   type Membership,
+  revokeMemberRole,
+  revokeMembership,
   TenantApiError,
   type TenantRefusal,
+  updateOrganization,
+  withdrawInvitation,
 } from "@/udibo/tenant-api.ts";
 
 type ApiEnv = {
@@ -174,6 +212,182 @@ app.get("/organizations/:organizationId/members", async (c) => {
     ? c.json({ members: result.value })
     : refused(c, result.refusal);
 });
+
+app.patch("/organizations/:organizationId", async (c) => {
+  const body = await c.req.json().catch(() => null);
+  const input = {
+    ...(textField(body, "name") ? { name: textField(body, "name") } : {}),
+    ...(textField(body, "slug") ? { slug: textField(body, "slug") } : {}),
+  };
+  if (!input.name && !input.slug) {
+    return c.json({
+      error: "invalid_request",
+      detail: "Give the organization a new name, a new handle, or both.",
+    }, 400);
+  }
+  const result = await updateOrganization(
+    authorization(c),
+    c.req.param("organizationId"),
+    input,
+  );
+  return result.ok
+    ? c.json({ organization: result.value })
+    : refused(c, result.refusal);
+});
+
+app.delete("/organizations/:organizationId", async (c) => {
+  const result = await deleteOrganization(
+    authorization(c),
+    c.req.param("organizationId"),
+  );
+  return result.ok ? c.body(null, 204) : refused(c, result.refusal);
+});
+
+app.get("/organizations/:organizationId/member-roles", async (c) => {
+  const result = await listMemberRoles(
+    authorization(c),
+    c.req.param("organizationId"),
+  );
+  return result.ok
+    ? c.json({ roles: result.value })
+    : refused(c, result.refusal);
+});
+
+app.get("/organizations/:organizationId/invitations", async (c) => {
+  const result = await listOrganizationInvitations(
+    authorization(c),
+    c.req.param("organizationId"),
+  );
+  return result.ok
+    ? c.json({ invitations: result.value })
+    : refused(c, result.refusal);
+});
+
+app.delete(
+  "/organizations/:organizationId/invitations/:invitationId",
+  async (c) => {
+    const result = await withdrawInvitation(
+      authorization(c),
+      c.req.param("organizationId"),
+      c.req.param("invitationId"),
+    );
+    return result.ok ? c.body(null, 204) : refused(c, result.refusal);
+  },
+);
+
+app.post("/organizations/:organizationId/members/:userId/roles", async (c) => {
+  const body = await c.req.json().catch(() => null);
+  const roleId = textField(body, "roleId");
+  if (!roleId) {
+    return c.json({
+      error: "invalid_request",
+      detail: "Name the role to grant by its id.",
+    }, 400);
+  }
+  const result = await grantMemberRole(
+    authorization(c),
+    c.req.param("organizationId"),
+    c.req.param("userId"),
+    roleId,
+  );
+  return result.ok
+    ? c.json({ assignment: result.value }, 201)
+    : refused(c, result.refusal);
+});
+
+app.delete(
+  "/organizations/:organizationId/members/:userId/roles/:roleId",
+  async (c) => {
+    const result = await revokeMemberRole(
+      authorization(c),
+      c.req.param("organizationId"),
+      c.req.param("userId"),
+      c.req.param("roleId"),
+    );
+    return result.ok ? c.body(null, 204) : refused(c, result.refusal);
+  },
+);
+
+const TIER_ORDER = ["owner", "admin", "member"];
+
+function ownerFirst(a: string, b: string): number {
+  const rank = (role: string) => {
+    const index = TIER_ORDER.indexOf(role);
+    return index === -1 ? TIER_ORDER.length : index;
+  };
+  return rank(a) - rank(b);
+}
+
+app.delete("/organizations/:organizationId/members/:userId", async (c) => {
+  const organizationId = c.req.param("organizationId");
+  const userId = c.req.param("userId");
+  const { user } = resourceServer.getContext(c);
+  if (user?.id === userId) {
+    return c.json({
+      error: "invalid_request",
+      code: "self_removal",
+      detail:
+        "Removing yourself would revoke the role you manage with part-way through; ask another owner or administrator.",
+    }, 400);
+  }
+  const roster = await listOrganizationMembers(
+    authorization(c),
+    organizationId,
+  );
+  if (!roster.ok) return refused(c, roster.refusal);
+  const held = roster.value
+    .filter((member) => member.userId === userId)
+    .map((member) => member.role)
+    .sort(ownerFirst);
+  if (held.length === 0) {
+    return c.json({ error: "not_found", detail: "No such member." }, 404);
+  }
+  const vocabulary = await listMemberRoles(authorization(c), organizationId);
+  if (!vocabulary.ok) return refused(c, vocabulary.refusal);
+  for (const role of held) {
+    const result = await revokeMembership(
+      authorization(c),
+      organizationId,
+      userId,
+      role,
+    );
+    if (!result.ok) return refused(c, result.refusal);
+  }
+  let unswept = false;
+  for (const { slug } of vocabulary.value) {
+    if (held.includes(slug)) continue;
+    const result = await revokeMembership(
+      authorization(c),
+      organizationId,
+      userId,
+      slug,
+    );
+    if (result.ok || result.refusal.status === 404) continue;
+    if (result.refusal.status !== 403) return refused(c, result.refusal);
+    unswept = true;
+  }
+  if (unswept) {
+    return c.json({
+      code: "higher_tier_offer_unswept",
+      detail:
+        "Every role the member held is revoked, but an offer of a tier you do not hold could not be checked or withdrawn; an owner can.",
+    }, 200);
+  }
+  return c.body(null, 204);
+});
+
+app.delete(
+  "/organizations/:organizationId/members/:userId/:role",
+  async (c) => {
+    const result = await revokeMembership(
+      authorization(c),
+      c.req.param("organizationId"),
+      c.req.param("userId"),
+      c.req.param("role"),
+    );
+    return result.ok ? c.body(null, 204) : refused(c, result.refusal);
+  },
+);
 
 app.get("/projects", async (c) => {
   const { user } = resourceServer.getContext(c);

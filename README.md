@@ -54,9 +54,10 @@ What it assembles, and where each piece is documented:
   the authorization-code flow through `@udibo/oauth2`'s Hono BFF. Your people
   sign in on your tenant's hosted pages; tokens live server-side behind an
   HttpOnly cookie and never reach the browser.
-- **Organizations, created, grown and joined in this app's own screens**
+- **Organizations, created, run and joined in this app's own screens**
   ([`/docs/identity/organizations`](https://www.udibo.com/docs/identity/organizations))
-  — it creates them, invites teammates, shows a roster, and answers the
+  — it creates, renames and deletes them, invites teammates and withdraws
+  invitations, shows a roster and removes people from it, and answers the
   invitation link your tenant emails, all through your tenant's own organization
   API with the signed-in person's token. See
   [Organizations, from your own screens](docs/why.md#organizations-from-your-own-screens).
@@ -107,13 +108,15 @@ sign in as the end user you just made, and make two organizations from the
 dashboard's own **Create organization** form. Grant yourself the
 `projects:archive` application role in **one** organization through the tenant's
 organization API, using your own signed-in credential:
-`POST /api/organizations/{id}/members/{userId}/roles`. See
+`POST /api/organizations/{id}/members/{userId}/roles` with the role's id from
+**Access control → Roles**. See
 [Organizations, from your own screens](docs/why.md#organizations-from-your-own-screens)
 and the
 [organization API guide](https://www.udibo.com/docs/identity/organizations) for
-the request and required manager tier. The starter has no App access control
-yet. The role in one organization is what makes archiving succeed there and be
-refused in the other.
+the request and required manager tier. The starter relays that call but has no
+App access control for it yet; `docs/why.md` says why and what it waits on. The
+role in one organization is what makes archiving succeed there and be refused in
+the other.
 
 Then start a database and create the tables. `compose.yaml` runs Postgres
 locally, and `DATABASE_URL` in `.env` already points at it; to use another
@@ -159,9 +162,11 @@ requires the secret.
 Click **Sign in**: you land on your tenant's hosted sign-in page and bounce back
 authenticated. The workspace shows your active organization. Projects opens a
 list; each project has a detail page with an Archive confirmation only when
-allowed. Settings shows your team and invitations; Activity shows organization
-updates once webhook deliveries arrive. The authorization model is explained in
-[docs/why.md](docs/why.md).
+allowed. Settings shows your team and the invitations sent to addresses without
+an account yet, lets a manager remove a person or withdraw one of those
+invitations, renames the organization, and lets an owner delete it; Activity
+shows organization updates once webhook deliveries arrive. The authorization
+model is explained in [docs/why.md](docs/why.md).
 
 ## Deploy it
 

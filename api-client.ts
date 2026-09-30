@@ -42,16 +42,6 @@ export function send(path: string, body: unknown): Promise<ApiAnswer> {
   });
 }
 
-/**
- * The tenant's own sentence out of a refused answer, or `fallback`. Rendering
- * the tenant's reason rather than one of your own is what keeps a screen
- * honest about why something was refused.
- */
-export function detailOf(body: unknown, fallback: string): string {
-  const detail = (body as { detail?: unknown } | null)?.detail;
-  return typeof detail === "string" ? detail : fallback;
-}
-
 /** Maps stable application refusal codes to product copy, with a context-specific fallback. */
 export function problemFor(body: unknown, fallback: string): string {
   const code = (body as { code?: unknown } | null)?.code;
