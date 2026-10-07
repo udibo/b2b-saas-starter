@@ -15,6 +15,9 @@
  *   plus tenant-wide roles, so the listing narrows to it. Without `org_id` the
  *   set is tenant-wide only, which does hold everywhere, so the listing spans
  *   every membership.
+ * - `POST /api/projects` decides from the claim too, because the organization
+ *   it creates in is the one the credential names (`org_id`) — never one the
+ *   body names. Without `org_id` there is no organization to create in.
  * - `POST /api/projects/:projectId/archive` names an **organization**, which
  *   the token may not be carrying, so it asks the tenant's `POST /api/check`.
  *   A project in an organization the caller does not belong to answers `404`
@@ -37,20 +40,11 @@
  * person holds one membership row per role, and the roster lists their
  * accepted rows, so it revokes each of those, owner rows first — a row the
  * tenant refuses stops it there with that refusal, so an admin reaching for an
- * owner removes nothing. A pending offer to the same person is a row the roster
- * does not list and nothing caller-relative does, and it would let them accept
- * their way back in, so it then tries `DELETE …/members/:userId/:role` for
- * every other role the tenant's vocabulary names (`member-roles`, which lists
- * at most 100 definitions — an offer under a role beyond that survives the
- * sweep; #1639 covers the platform fix). A `404` means no such offer. A `403`
- * means a tier the caller does not hold — an admin asking about an `owner`
- * offer — and the tenant answers it whether or not an offer exists, so the
- * relay cannot tell: it answers `200` with `code: "higher_tier_offer_unswept"`
- * instead of `204`, because every held role is gone but a pending owner offer,
- * if one was made, still stands and the person can accept it and come back as
- * an owner. Only an owner removing them closes that. The vocabulary is read
- * before any row is revoked, so a failure there leaves the person whole and
- * the request retryable. It refuses the caller's own id with `400` and
+ * owner removes nothing. Revoking the last of those rows is what removes them,
+ * and the tenant withdraws every offer still open to them in the organization
+ * in the same step, so nothing is left for them to accept their way back in
+ * with — an owner offer an admin could not have touched included. It refuses
+ * the caller's own id with `400` and
  * `code: "self_removal"` before touching anything, since revoking the row they
  * manage with would strand the rest. The per-role
  * `DELETE …/members/:userId/:role` underneath it is the tenant's own verb,
@@ -80,8 +74,14 @@ import { type Context, Hono } from "hono";
 import type { HonoResourceServerVariables } from "@udibo/oauth2/hono/resource-server";
 
 import { APP_ORIGIN, UDIBO_WEBHOOK_SECRET } from "@/config.ts";
+import { NAME_LIMIT, type NameProblem, nameProblem } from "@/names.ts";
 import { activityFor } from "@/data/activity.ts";
-import { archiveProject, findProject, projectsFor } from "@/data/projects.ts";
+import {
+  archiveProject,
+  createProject,
+  findProject,
+  projectsFor,
+} from "@/data/projects.ts";
 import {
   bff,
   resourceServer,
@@ -135,6 +135,27 @@ function refused(c: Context<ApiEnv>, refusal: TenantRefusal): Response {
   }, refusal.status as 400 | 403 | 404 | 409 | 429);
 }
 
+const NAME_DETAIL: Record<NameProblem, string> = {
+  missing: "The name has no visible characters.",
+  hidden_characters:
+    "The name contains a line break or a control, formatting or bidirectional character.",
+  too_long:
+    `The name is longer than ${NAME_LIMIT} UTF-16 code units, the unit a text input's maxLength counts.`,
+};
+
+function refusedName(
+  c: Context<ApiEnv>,
+  code: "invalid_project_name" | "invalid_organization_name",
+  problem: NameProblem,
+): Response {
+  return c.json({
+    error: "invalid_request",
+    code,
+    reason: problem,
+    detail: NAME_DETAIL[problem],
+  }, 400);
+}
+
 function textField(body: unknown, field: string): string {
   const value = (body as Record<string, unknown> | null)?.[field];
   return typeof value === "string" ? value.trim() : "";
@@ -165,6 +186,8 @@ app.post("/organizations", async (c) => {
         "An organization needs a name and a slug. The slug is its stable handle: lowercase letters, numbers and single hyphens.",
     }, 400);
   }
+  const problem = nameProblem(input.name);
+  if (problem) return refusedName(c, "invalid_organization_name", problem);
   const result = await createOrganization(authorization(c), input);
   return result.ok
     ? c.json({ organization: result.value }, 201)
@@ -225,6 +248,8 @@ app.patch("/organizations/:organizationId", async (c) => {
       detail: "Give the organization a new name, a new handle, or both.",
     }, 400);
   }
+  const problem = input.name === undefined ? null : nameProblem(input.name);
+  if (problem) return refusedName(c, "invalid_organization_name", problem);
   const result = await updateOrganization(
     authorization(c),
     c.req.param("organizationId"),
@@ -342,8 +367,6 @@ app.delete("/organizations/:organizationId/members/:userId", async (c) => {
   if (held.length === 0) {
     return c.json({ error: "not_found", detail: "No such member." }, 404);
   }
-  const vocabulary = await listMemberRoles(authorization(c), organizationId);
-  if (!vocabulary.ok) return refused(c, vocabulary.refusal);
   for (const role of held) {
     const result = await revokeMembership(
       authorization(c),
@@ -352,26 +375,6 @@ app.delete("/organizations/:organizationId/members/:userId", async (c) => {
       role,
     );
     if (!result.ok) return refused(c, result.refusal);
-  }
-  let unswept = false;
-  for (const { slug } of vocabulary.value) {
-    if (held.includes(slug)) continue;
-    const result = await revokeMembership(
-      authorization(c),
-      organizationId,
-      userId,
-      slug,
-    );
-    if (result.ok || result.refusal.status === 404) continue;
-    if (result.refusal.status !== 403) return refused(c, result.refusal);
-    unswept = true;
-  }
-  if (unswept) {
-    return c.json({
-      code: "higher_tier_offer_unswept",
-      detail:
-        "Every role the member held is revoked, but an offer of a tier you do not hold could not be checked or withdrawn; an owner can.",
-    }, 200);
   }
   return c.body(null, 204);
 });
@@ -412,9 +415,44 @@ app.get("/projects", async (c) => {
   return c.json({
     projects: listed.flat(),
     organizationId: user.organizationId ?? null,
+    canCreate: createsProjects(user),
     decidedBy: "permissions claim",
     permissions: user.permissions,
   });
+});
+
+function createsProjects(user: TenantUser): boolean {
+  return user.organizationId !== undefined &&
+    user.permissions.includes("projects:write");
+}
+
+app.post("/projects", async (c) => {
+  const { user } = resourceServer.getContext(c);
+  if (!user?.organizationId) {
+    return c.json({
+      error: "invalid_request",
+      code: "organization_required",
+      detail:
+        "A project is created in the organization the credential acts in, and this one acts in none. Sign in to an organization first.",
+    }, 400);
+  }
+  if (!createsProjects(user)) {
+    return c.json({
+      error: "forbidden",
+      code: "project_create_forbidden",
+      detail:
+        "Your permissions claim does not include projects:write in the organization you are acting in.",
+      decidedBy: "permissions claim",
+    }, 403);
+  }
+  const body = await c.req.json().catch(() => null);
+  const name = textField(body, "name");
+  const problem = nameProblem(name);
+  if (problem) return refusedName(c, "invalid_project_name", problem);
+  return c.json({
+    project: await createProject(user.organizationId, name),
+    decidedBy: "permissions claim",
+  }, 201);
 });
 
 app.get("/activity", async (c) => {

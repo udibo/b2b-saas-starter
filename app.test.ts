@@ -53,14 +53,17 @@ class HeldOrigin {
   readonly #listener = Deno.listen({ hostname: "127.0.0.1", port: 0 });
   readonly #connections = new Set<Deno.Conn>();
   readonly #relays: Promise<void>[] = [];
-  #accepting: Promise<void> = Promise.resolve();
+  #accepting: Promise<void> | undefined;
+  #port = 0;
 
   readonly origin = `http://127.0.0.1:${this.#listener.addr.port}`;
 
+  /** Relays to `port` from now on; calling it again points the same origin at another process. */
   relayTo(port: number): void {
-    this.#accepting = (async () => {
+    this.#port = port;
+    this.#accepting ??= (async () => {
       for await (const client of this.#listener) {
-        this.#relays.push(this.#relay(client, port));
+        this.#relays.push(this.#relay(client, this.#port));
       }
     })();
   }
@@ -106,7 +109,13 @@ function listeningPort(
       new Error(`the app did not print Listening on within ${timeoutMs}ms`),
     ));
   const [echo, scan] = child.stderr.tee();
-  const echoed = echo.pipeTo(Deno.stderr.writable, { preventClose: true });
+  const echoed = (async () => {
+    for await (const chunk of echo) {
+      for (let written = 0; written < chunk.length;) {
+        written += await Deno.stderr.write(chunk.subarray(written));
+      }
+    }
+  })();
   (async () => {
     let text = "";
     for await (const chunk of scan.pipeThrough(new TextDecoderStream())) {
@@ -149,9 +158,57 @@ async function onDatabaseServer(sql: string): Promise<void> {
   }
 }
 
+interface ProjectRow {
+  id: string;
+  organizationId: string;
+  name: string;
+}
+
+async function projectRows(url: string): Promise<ProjectRow[]> {
+  const client = new Client({ connectionString: url });
+  await client.connect();
+  try {
+    const result = await client.query(
+      'SELECT id, organization_id AS "organizationId", name FROM projects ORDER BY id',
+    );
+    return result.rows;
+  } finally {
+    await client.end();
+  }
+}
+
+async function removeProject(url: string, projectId: string): Promise<void> {
+  const client = new Client({ connectionString: url });
+  await client.connect();
+  try {
+    await client.query("DELETE FROM projects WHERE id = $1", [projectId]);
+  } finally {
+    await client.end();
+  }
+}
+
+async function insertProjects(url: string, rows: ProjectRow[]): Promise<void> {
+  const client = new Client({ connectionString: url });
+  await client.connect();
+  try {
+    for (const row of rows) {
+      await client.query(
+        "INSERT INTO projects (id, organization_id, name) VALUES ($1, $2, $3)",
+        [row.id, row.organizationId, row.name],
+      );
+    }
+  } finally {
+    await client.end();
+  }
+}
+
 /** A cookie jar that follows redirects itself, so each hop's cookies land. */
 class Browser {
   #cookies = new Map<string, string>();
+
+  cookie(name: string): string | undefined {
+    return this.#cookies.get(name);
+  }
 
   async fetch(url: string, init: RequestInit = {}): Promise<Response> {
     const headers = new Headers(init.headers);
@@ -204,16 +261,53 @@ describe("the b2b-saas app", () => {
   let tenantServer: Deno.HttpServer<Deno.NetAddr>;
   let app: Deno.ChildProcess;
   let appStderr: Promise<void>;
+  let appEnv: Record<string, string>;
   let heldOrigin: HeldOrigin;
   let appOrigin: string;
   const webhookKey = crypto.getRandomValues(new Uint8Array(32));
   const webhookSecret = `whsec_${base64url(webhookKey)}`;
+  const sessionSecret = base64url(crypto.getRandomValues(new Uint8Array(32)));
   const databaseName = `b2b_saas_test_${crypto.randomUUID().slice(0, 8)}`;
+  /** Every access token the app has presented to the tenant for introspection. */
+  const introspected = new Set<string>();
+
+  /** Starts the app the way the README configures it, on an OS-assigned port. */
+  async function startApp(
+    env: Record<string, string>,
+  ): Promise<
+    { child: Deno.ChildProcess; port: number; echoed: Promise<void> }
+  > {
+    const child = new Deno.Command(Deno.execPath(), {
+      args: ["run", "-P=serve", "--env-file", "main.ts"],
+      cwd: import.meta.dirname,
+      env: { ...env, DENO_SERVE_ADDRESS: "tcp:127.0.0.1:0" },
+      stdout: "null",
+      stderr: "piped",
+    }).spawn();
+    const listening = listeningPort(child, 30_000);
+    return { child, port: await listening.port, echoed: listening.echoed };
+  }
+
+  /** Replaces the running app with one started from `env`, on the same origin and database. */
+  async function restartApp(env: Record<string, string>): Promise<void> {
+    await stop(app);
+    await appStderr;
+    const started = await startApp(env);
+    app = started.child;
+    appStderr = started.echoed;
+    heldOrigin.relayTo(started.port);
+  }
 
   async function setUp(): Promise<void> {
     tenantServer = Deno.serve(
       { hostname: "127.0.0.1", port: 0, onListen() {} },
-      (request) => tenant.fetch(request),
+      async (request) => {
+        if (new URL(request.url).pathname === "/api/oauth2/introspect") {
+          const token = (await request.clone().formData()).get("token");
+          if (typeof token === "string") introspected.add(token);
+        }
+        return tenant.fetch(request);
+      },
     );
     tenant = await createFakeTenant({
       issuer: `http://127.0.0.1:${tenantServer.addr.port}`,
@@ -252,44 +346,48 @@ describe("the b2b-saas app", () => {
     }
     tenant.addMember("org-d", "dual", { roles: ["member", "admin"] });
     tenant.addMember("org-d", "amy", { roles: ["admin", "member"] });
+    tenant.addOrganization({ id: "org-f", slug: "f", name: "Org F" });
+    tenant.addOrganization({ id: "org-g", slug: "g", name: "Org G" });
     await tenant.addUser({
-      id: "trio",
-      username: "trio",
-      email: "trio@example.test",
+      id: "wren",
+      username: "wren",
+      permissions: ["projects:read"],
     });
-    tenant.addMember("org-d", "trio", { roles: ["member"] });
-    await tenant.addUser({
-      id: "quad",
-      username: "quad",
-      email: "quad@example.test",
+    tenant.addMember("org-f", "wren", {
+      roles: ["member"],
+      permissions: ["projects:write"],
     });
-    tenant.addMember("org-d", "quad", { roles: ["member"] });
-    tenant.defineOrganizationRole({ slug: "teammate", name: "Teammate" });
+    tenant.addMember("org-g", "wren", { roles: ["member"] });
 
     const databaseUrl = new URL(Deno.env.get("DATABASE_URL")!);
     await onDatabaseServer(`CREATE DATABASE "${databaseName}"`);
     databaseUrl.pathname = `/${databaseName}`;
     await migrateDatabase(databaseUrl.href);
+    await insertProjects(
+      databaseUrl.href,
+      ["org-a", "org-b", "org-c"].flatMap((organizationId) =>
+        ["Onboarding", "Roadmap"].map((name) => ({
+          id: `${organizationId}-${name.toLowerCase()}`,
+          organizationId,
+          name,
+        }))
+      ),
+    );
 
-    app = new Deno.Command(Deno.execPath(), {
-      args: ["run", "-P=serve", "--env-file", "main.ts"],
-      cwd: import.meta.dirname,
-      env: {
-        APP_ENV: "",
-        APP_ORIGIN: appOrigin,
-        UDIBO_ISSUER: tenant.issuer,
-        UDIBO_CLIENT_ID: CLIENT.id,
-        UDIBO_CLIENT_SECRET: CLIENT.secret,
-        UDIBO_WEBHOOK_SECRET: webhookSecret,
-        DATABASE_URL: databaseUrl.href,
-        DENO_SERVE_ADDRESS: "tcp:127.0.0.1:0",
-      },
-      stdout: "null",
-      stderr: "piped",
-    }).spawn();
-    const listening = listeningPort(app, 30_000);
-    appStderr = listening.echoed;
-    heldOrigin.relayTo(await listening.port);
+    appEnv = {
+      APP_ENV: "",
+      APP_ORIGIN: appOrigin,
+      UDIBO_ISSUER: tenant.issuer,
+      UDIBO_CLIENT_ID: CLIENT.id,
+      UDIBO_CLIENT_SECRET: CLIENT.secret,
+      UDIBO_WEBHOOK_SECRET: webhookSecret,
+      SESSION_SECRET: sessionSecret,
+      DATABASE_URL: databaseUrl.href,
+    };
+    const started = await startApp(appEnv);
+    app = started.child;
+    appStderr = started.echoed;
+    heldOrigin.relayTo(started.port);
   }
 
   async function tearDown(): Promise<void> {
@@ -516,7 +614,6 @@ describe("the b2b-saas app", () => {
   });
 
   it("reads project details within the credential scope and checks archive access live", async () => {
-    await api("ada", "/projects");
     const allowed = await api("ada", "/projects/org-a-roadmap");
     assertEquals(allowed.status, 200);
     assertEquals(allowed.body.canArchive, true);
@@ -573,7 +670,6 @@ describe("the b2b-saas app", () => {
   });
 
   it("archives only where the tenant answers that the person holds projects:archive", async () => {
-    await api("ada", "/projects");
     const allowed = await api("ada", "/projects/org-a-roadmap/archive", {
       method: "POST",
     });
@@ -596,11 +692,147 @@ describe("the b2b-saas app", () => {
       permissions: ["projects:read"],
     });
     tenant.addMember("org-c", "cy", { roles: ["member"] });
-    await api("cy", "/projects");
     const response = await api("ada", "/projects/org-c-roadmap/archive", {
       method: "POST",
     });
     assertEquals(response.status, 404);
+  });
+
+  it("creates a project in the organization the credential acts in, ignoring one named in the body", async () => {
+    const created = await api("wren", "/projects", {
+      organizationId: "org-f",
+      method: "POST",
+      body: { name: "  Launch  ", organizationId: "org-g" },
+    });
+    assertEquals(created.status, 201);
+    const project = created.body.project as ProjectRow & { archived: boolean };
+    assertEquals(
+      {
+        organizationId: project.organizationId,
+        name: project.name,
+        archived: project.archived,
+      },
+      { organizationId: "org-f", name: "Launch", archived: false },
+    );
+    const inF = await api("wren", "/projects", { organizationId: "org-f" });
+    assertEquals(projectIds(inF.body), [project.id]);
+    const inG = await api("wren", "/projects", { organizationId: "org-g" });
+    assertEquals(projectIds(inG.body), []);
+    const detail = await api("wren", `/projects/${project.id}`, {
+      organizationId: "org-f",
+    });
+    assertEquals(detail.status, 200);
+  });
+
+  it("refuses to create a project without projects:write in the organization the credential acts in", async () => {
+    const before = await projectRows(appEnv.DATABASE_URL);
+    const elsewhere = await api("wren", "/projects", {
+      organizationId: "org-g",
+      method: "POST",
+      body: { name: "Elsewhere", organizationId: "org-f" },
+    });
+    assertEquals(
+      [elsewhere.status, elsewhere.body.code],
+      [403, "project_create_forbidden"],
+    );
+    const reader = await api("ada", "/projects", {
+      organizationId: "org-a",
+      method: "POST",
+      body: { name: "Reader" },
+    });
+    assertEquals(
+      [reader.status, reader.body.code],
+      [403, "project_create_forbidden"],
+    );
+    const unscoped = await api("wren", "/projects", {
+      method: "POST",
+      body: { name: "Nowhere", organizationId: "org-f" },
+    });
+    assertEquals(
+      [unscoped.status, unscoped.body.code],
+      [400, "organization_required"],
+    );
+    assertEquals(await projectRows(appEnv.DATABASE_URL), before);
+    assertEquals(
+      [
+        (await api("wren", "/projects", { organizationId: "org-f" })).body
+          .canCreate,
+        (await api("wren", "/projects", { organizationId: "org-g" })).body
+          .canCreate,
+        (await api("wren", "/projects")).body.canCreate,
+        (await api("ada", "/projects", { organizationId: "org-a" })).body
+          .canCreate,
+      ],
+      [true, false, false, false],
+    );
+  });
+
+  it("refuses a project without a usable name, and stores nothing", async () => {
+    const before = await projectRows(appEnv.DATABASE_URL);
+    const cases: [unknown, string][] = [
+      [{}, "missing"],
+      [{ name: "   " }, "missing"],
+      [{ name: "\u200b" }, "hidden_characters"],
+      [{ name: "\u3164" }, "missing"],
+      [{ name: "\u0301" }, "missing"],
+      [{ name: "a\u0000b" }, "hidden_characters"],
+      [{ name: "line1\nline2" }, "hidden_characters"],
+      [{ name: "Launch\u202e" }, "hidden_characters"],
+      [{ name: "Launch\u2066x\u2069" }, "hidden_characters"],
+      [{ name: "Launch\u2028plan" }, "hidden_characters"],
+      [{ name: "Launch\ud800" }, "hidden_characters"],
+      [{ name: "x".repeat(101) }, "too_long"],
+      [{ name: "\u{1F600}".repeat(51) }, "too_long"],
+    ];
+    const answers = [];
+    for (const [body] of cases) {
+      const refused = await api("wren", "/projects", {
+        organizationId: "org-f",
+        method: "POST",
+        body,
+      });
+      answers.push([refused.status, refused.body.code, refused.body.reason]);
+    }
+    assertEquals(
+      answers,
+      cases.map(([, reason]) => [400, "invalid_project_name", reason]),
+    );
+    assertEquals(await projectRows(appEnv.DATABASE_URL), before);
+    for (const name of ["x".repeat(100), "\u{1F600}".repeat(50), "Café"]) {
+      const accepted = await api("wren", "/projects", {
+        organizationId: "org-f",
+        method: "POST",
+        body: { name },
+      });
+      assertEquals(accepted.status, 201, name);
+      await removeProject(
+        appEnv.DATABASE_URL,
+        (accepted.body.project as ProjectRow).id,
+      );
+    }
+  });
+
+  it("lists no projects on an empty database however often it is read, and writes no rows", async () => {
+    const emptyName = `${databaseName}_empty`;
+    const emptyUrl = new URL(appEnv.DATABASE_URL);
+    emptyUrl.pathname = `/${emptyName}`;
+    await onDatabaseServer(`CREATE DATABASE "${emptyName}"`);
+    try {
+      await migrateDatabase(emptyUrl.href);
+      await restartApp({ ...appEnv, DATABASE_URL: emptyUrl.href });
+      for (let read = 0; read < 2; read++) {
+        const everywhere = await api("ada", "/projects");
+        assertEquals([everywhere.status, everywhere.body.projects], [200, []]);
+        const inA = await api("ada", "/projects", { organizationId: "org-a" });
+        assertEquals([inA.status, inA.body.projects], [200, []]);
+      }
+      assertEquals(await projectRows(emptyUrl.href), []);
+    } finally {
+      await restartApp(appEnv);
+      await onDatabaseServer(
+        `DROP DATABASE IF EXISTS "${emptyName}" WITH (FORCE)`,
+      );
+    }
   });
 
   const organizationsOf = async (userId: string) =>
@@ -608,6 +840,27 @@ describe("the b2b-saas app", () => {
       id: string;
       name: string;
     }[];
+
+  it("refuses an organization name with hidden characters before asking the tenant", async () => {
+    const before = await organizationsOf("wren");
+    const created = await api("wren", "/organizations", {
+      method: "POST",
+      body: { name: "Acme\u202e", slug: "hidden-acme" },
+    });
+    assertEquals(
+      [created.status, created.body.code, created.body.reason],
+      [400, "invalid_organization_name", "hidden_characters"],
+    );
+    assertEquals(await organizationsOf("wren"), before);
+    const renamed = await api("amy", "/organizations/org-d", {
+      method: "PATCH",
+      body: { name: "\u200b" },
+    });
+    assertEquals(
+      [renamed.status, renamed.body.code, renamed.body.reason],
+      [400, "invalid_organization_name", "hidden_characters"],
+    );
+  });
 
   it("lets a manager rename the organization, and answers a plain member as for one that does not exist", async () => {
     const renamed = await api("amy", "/organizations/org-d", {
@@ -712,11 +965,7 @@ describe("the b2b-saas app", () => {
     const removed = await api("amy", "/organizations/org-d/members/dual", {
       method: "DELETE",
     });
-    assertEquals(
-      [removed.status, removed.body.code],
-      [200, "higher_tier_offer_unswept"],
-      "an admin can never check the owner slug, so an admin's removal always says the owner tier went unswept",
-    );
+    assertEquals(removed.status, 204);
     assertEquals(
       await rolesOf("amy", "org-d", "dual"),
       [],
@@ -746,72 +995,6 @@ describe("the b2b-saas app", () => {
       ["admin", "member"],
       "revoking the row they manage with first would strand the rest, so nothing is touched",
     );
-  });
-
-  it("sweeps a pending offer when removing a person, so they cannot accept their way back in", async () => {
-    const offered = await api("amy", "/organizations/org-d/invitations", {
-      method: "POST",
-      body: { email: "trio@example.test", role: "teammate" },
-    });
-    assertEquals(offered.status, 201);
-    assertEquals(
-      (offered.body.outcome as { status: string }).status,
-      "membership",
-      "an address with an account gets a pending membership row, which the roster never lists",
-    );
-    const before = await api("trio", "/offers");
-    assertEquals((before.body.offers as unknown[]).length, 1);
-    const offerId = (before.body.offers as { id: string }[])[0].id;
-    const removed = await api("amy", "/organizations/org-d/members/trio", {
-      method: "DELETE",
-    });
-    assertEquals(
-      [removed.status, removed.body.code],
-      [200, "higher_tier_offer_unswept"],
-      "the teammate offer is swept below; the owner tier an admin cannot check is what the code names",
-    );
-    assertEquals(await rolesOf("amy", "org-d", "trio"), []);
-    assertEquals(
-      (await api("trio", "/offers")).body.offers,
-      [],
-      "the pending row went with the accepted ones; left behind, accepting it would rejoin them",
-    );
-    const accepted = await api("trio", `/offers/${offerId}/accept`, {
-      method: "POST",
-    });
-    assertEquals(accepted.body.status, "invalid");
-    assertEquals(await rolesOf("amy", "org-d", "trio"), []);
-  });
-
-  it("answers honestly when an admin removes a person holding a pending owner offer", async () => {
-    const offered = await api("owen", "/organizations/org-d/invitations", {
-      method: "POST",
-      body: { email: "quad@example.test", role: "owner" },
-    });
-    assertEquals(offered.status, 201);
-    const removed = await api("amy", "/organizations/org-d/members/quad", {
-      method: "DELETE",
-    });
-    assertEquals(
-      [removed.status, removed.body.code],
-      [200, "higher_tier_offer_unswept"],
-      "an admin is refused the owner slug whether or not an offer exists, so the relay says it could not sweep that tier rather than claiming a clean removal",
-    );
-    assertEquals(await rolesOf("amy", "org-d", "quad"), []);
-    const offers = (await api("quad", "/offers")).body.offers as {
-      id: string;
-      roleName: string;
-    }[];
-    assertEquals(offers.map((offer) => offer.roleName), ["Owner"]);
-    const accepted = await api("quad", `/offers/${offers[0].id}/accept`, {
-      method: "POST",
-    });
-    assertEquals(
-      accepted.body.status,
-      "accepted",
-      "the consequence the answer warns about: the offer still stands, and only an owner removing them closes it",
-    );
-    assertEquals(await rolesOf("amy", "org-d", "quad"), ["owner"]);
   });
 
   it("stops at an owner row an admin may not revoke, leaving the person whole", async () => {
@@ -950,6 +1133,202 @@ describe("the b2b-saas app", () => {
       401,
     );
   });
+
+  const SESSION_COOKIE = "oauth2_session";
+
+  async function signedIn(userId: string, organizationId?: string) {
+    tenant.signInAs(userId, organizationId ? { organizationId } : {});
+    const browser = new Browser();
+    const landed = await browser.follow(`${appOrigin}/auth/login`);
+    await landed.body?.cancel();
+    assert(browser.cookie(SESSION_COOKIE), "sign-in set the session cookie");
+    return browser;
+  }
+
+  async function sessionOf(
+    browser: Browser,
+    origin = appOrigin,
+  ): Promise<{ isAuthenticated: boolean; user?: { sub: string } }> {
+    const response = await browser.fetch(`${origin}/auth/session`, {
+      headers: { "x-csrf": "1" },
+    });
+    return await response.json();
+  }
+
+  async function sessionWithCookie(
+    value: string,
+  ): Promise<{ isAuthenticated: boolean }> {
+    const response = await fetch(`${appOrigin}/auth/session`, {
+      headers: { "x-csrf": "1", cookie: `${SESSION_COOKIE}=${value}` },
+    });
+    return await response.json();
+  }
+
+  async function signOut(browser: Browser, origin = appOrigin): Promise<void> {
+    const response = await browser.fetch(`${origin}/auth/logout`, {
+      headers: { "sec-fetch-site": "same-origin" },
+    });
+    await response.body?.cancel();
+    assertEquals(response.status, 302);
+  }
+
+  async function sessionRows(): Promise<Record<string, unknown>[]> {
+    const client = new Client({ connectionString: appEnv.DATABASE_URL });
+    await client.connect();
+    try {
+      return (await client.query("SELECT * FROM sessions")).rows;
+    } finally {
+      await client.end();
+    }
+  }
+
+  it("keeps the cookie value and the tokens out of the sessions table in the clear", async () => {
+    const browser = await signedIn("ada", "org-a");
+    const projects = await browser.fetch(`${appOrigin}/api/projects`, {
+      headers: { "x-csrf": "1" },
+    });
+    await projects.body?.cancel();
+    assertEquals(projects.status, 200);
+    assert(introspected.size > 0, "the app introspected the session's token");
+
+    const rows = await sessionRows();
+    assert(rows.length > 0, "the sign-in wrote a session row");
+    for (const row of rows) {
+      assertEquals(
+        Object.keys(row).sort(),
+        ["data", "expires_at", "id"],
+        "no column holds a token or a claim on its own",
+      );
+      assert(
+        /^[A-Za-z0-9_-]+$/.test(String(row.data)),
+        "the session data is one sealed value",
+      );
+    }
+    const stored = JSON.stringify(rows);
+    assertFalse(stored.includes(browser.cookie(SESSION_COOKIE)!));
+    for (const token of introspected) {
+      assertFalse(stored.includes(token), "an access token is stored as is");
+    }
+    assertFalse(stored.includes("accessToken"));
+  });
+
+  it("ends the session on the server at sign-out, so the old cookie value reads as signed out", async () => {
+    const browser = await signedIn("ada", "org-a");
+    const cookie = browser.cookie(SESSION_COOKIE)!;
+    const before = (await sessionRows()).length;
+    assertEquals((await sessionWithCookie(cookie)).isAuthenticated, true);
+
+    await signOut(browser);
+
+    assertEquals((await sessionWithCookie(cookie)).isAuthenticated, false);
+    assertEquals((await sessionRows()).length, before - 1);
+  });
+
+  it("answers the same cookie from a second app process on the same database", async () => {
+    const browser = await signedIn("ada", "org-a");
+    const cookie = browser.cookie(SESSION_COOKIE)!;
+    const second = await startApp(appEnv);
+    const secondOrigin = `http://127.0.0.1:${second.port}`;
+    try {
+      const session = await sessionOf(browser, secondOrigin);
+      assertEquals(session.isAuthenticated, true);
+      assertEquals(session.user?.sub, "ada");
+
+      await signOut(browser, secondOrigin);
+      assertEquals(
+        (await sessionWithCookie(cookie)).isAuthenticated,
+        false,
+        "a sign-out on one process ends the session for the other",
+      );
+    } finally {
+      await stop(second.child);
+      await second.echoed;
+    }
+  });
+
+  it("keeps a person signed in across a restart of the app", async () => {
+    const browser = await signedIn("ada", "org-a");
+    await restartApp(appEnv);
+    const session = await sessionOf(browser);
+    assertEquals(session.isAuthenticated, true);
+    assertEquals(session.user?.sub, "ada");
+    const projects = await browser.fetch(`${appOrigin}/api/projects`, {
+      headers: { "x-csrf": "1" },
+    });
+    await projects.body?.cancel();
+    assertEquals(projects.status, 200);
+  });
+
+  it("keeps sessions readable across a secret rotation, and seals new ones under the new secret", async () => {
+    const earlier = await signedIn("ada", "org-a");
+    const replacement = base64url(crypto.getRandomValues(new Uint8Array(32)));
+    try {
+      await restartApp({
+        ...appEnv,
+        SESSION_SECRET: `${replacement},${sessionSecret}`,
+      });
+      assertEquals(
+        (await sessionOf(earlier)).isAuthenticated,
+        true,
+        "a session sealed under the previous secret still reads while it is listed",
+      );
+      const later = await signedIn("bob", "org-a");
+
+      await restartApp({ ...appEnv, SESSION_SECRET: replacement });
+      assertEquals(
+        (await sessionOf(later)).isAuthenticated,
+        true,
+        "a session created during the rotation was sealed under the new secret",
+      );
+      assertEquals(
+        (await sessionOf(earlier)).isAuthenticated,
+        false,
+        "dropping the previous secret ends what was sealed under it",
+      );
+    } finally {
+      await restartApp(appEnv);
+    }
+  });
+});
+
+Deno.test("refuses app startup without a usable SESSION_SECRET, naming it", async () => {
+  const cases = [
+    ["", "SESSION_SECRET is not set"],
+    ["too-short", "SESSION_SECRET entries must each have at least 32 bytes"],
+    ["x".repeat(31), "SESSION_SECRET entries must each have at least 32 bytes"],
+    [
+      "a-valid-session-secret-of-32-bytes-or-more,",
+      "SESSION_SECRET is a comma-separated list",
+    ],
+    ["x".repeat(32), ""],
+  ];
+  for (const [configured, message] of cases) {
+    const { code, stderr } = await new Deno.Command(Deno.execPath(), {
+      args: [
+        "eval",
+        configured === ""
+          ? 'await import("./main.ts"); Deno.exit(0);'
+          : 'await import("./config.ts")',
+      ],
+      cwd: import.meta.dirname,
+      env: {
+        APP_ENV: "",
+        OTEL_DENO: "false",
+        APP_ORIGIN: "http://127.0.0.1:1",
+        UDIBO_ISSUER: "http://127.0.0.1:1",
+        UDIBO_CLIENT_ID: "boot-test",
+        UDIBO_CLIENT_SECRET: "boot-test-secret",
+        UDIBO_WEBHOOK_SECRET: "whsec_Ym9vdC10ZXN0",
+        DATABASE_URL: "postgres://unused:unused@127.0.0.1:1/unused",
+        SESSION_SECRET: configured,
+      },
+      stdout: "null",
+      stderr: "piped",
+    }).output();
+    const diagnostic = new TextDecoder().decode(stderr);
+    assertEquals(code, message ? 1 : 0, `SESSION_SECRET=${configured}`);
+    assertStringIncludes(diagnostic, message);
+  }
 });
 
 Deno.test("refuses every webhook delivery when development has no signing secret", async () => {
@@ -979,6 +1358,7 @@ Deno.test("refuses every webhook delivery when development has no signing secret
       UDIBO_CLIENT_ID: "webhook-test",
       UDIBO_CLIENT_SECRET: "webhook-test-secret",
       UDIBO_WEBHOOK_SECRET: "",
+      SESSION_SECRET: "webhook-test-session-secret-of-32-bytes-or-more",
     },
     stdout: "piped",
     stderr: "piped",
@@ -1010,6 +1390,7 @@ Deno.test("refuses app startup without a webhook secret outside explicit develop
         UDIBO_CLIENT_ID: "boot-test",
         UDIBO_CLIENT_SECRET: "boot-test-secret",
         UDIBO_WEBHOOK_SECRET: "",
+        SESSION_SECRET: "boot-test-session-secret-of-32-bytes-or-more",
       },
       stdout: "null",
       stderr: "piped",
@@ -1036,6 +1417,7 @@ Deno.test("hides developer diagnostics when APP_ENV is unset", async () => {
       UDIBO_CLIENT_ID: "loader-test",
       UDIBO_CLIENT_SECRET: "loader-test-secret",
       UDIBO_WEBHOOK_SECRET: "whsec_bG9hZGVyLXRlc3Q",
+      SESSION_SECRET: "loader-test-session-secret-of-32-bytes-or-more",
       OTEL_DENO: "false",
     },
     stdout: "piped",

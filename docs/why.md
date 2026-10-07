@@ -30,6 +30,15 @@ Northwind's rows would be a leak, and one this starter's suite pins. Without
 `org_id` the set is tenant-wide only, which does hold everywhere, so the listing
 spans every membership.
 
+**`POST /api/projects` decides from the claim too.** A new project belongs to
+the organization the credential acts in — its `org_id` — and never to one the
+request body names, so the permission set resolved for that organization is the
+answer about exactly the right scope: `projects:write` there, or a refusal. A
+credential acting in no organization has nowhere to create, and is refused
+before the permission is read. The project list reports the same rule as
+`canCreate`, so the page offers **New project** only where the create would
+succeed.
+
 **`POST /api/projects/:projectId/archive` asks `POST /api/check`.** Archiving
 names an **organization**, and a credential carries at most one organization's
 permissions. Somebody who belongs to two and has picked neither signs in
@@ -227,25 +236,18 @@ and revokes every accepted row that names the person through
 `DELETE …/members/{userId}/{role}`, owner rows first; the tenant refuses an
 owner row to an admin (`403`) and the last owner to anyone (`409`), and a
 refusal stops the removal there, so an admin reaching for an owner removes
-nothing. Then it goes after what the roster cannot show: a pending offer to the
-same person is a row the tenant would let them accept after they were removed,
-so the relay tries the same `DELETE` for every other role in the tenant's
-vocabulary (`member-roles`, capped at 100 definitions — an offer under a role
-beyond that survives; #1639 covers the platform fix), treating `404` as no such
-offer. A `403` is a tier the caller does not hold, and the tenant answers it
-whether or not an offer exists, so an **admin** removing someone cannot tell if
-an owner offered them the owner role: every role they held is gone, but if such
-an offer was made it still stands and they can accept it and come back as an
-owner. The relay answers `200` with `code: "higher_tier_offer_unswept"` instead
-of `204` in that case, and the page says so and tells the admin to ask an owner
-to remove them too; an owner removing them closes it. The vocabulary is read
-before anything is revoked, so a failure there leaves the person whole. It
-refuses the caller's own id outright (`400`), because revoking the row they
-manage with would strand the rest half-done — the page hides Remove on your own
-row for the same reason. Every one of these relays hands back what the tenant
-answered, and a plain member gets the same `404` for all of them that an unknown
-organization gets. Defining the organization's own roles is the one family left
-unwired; it takes the same token and the same tiers, listed in
+nothing. What the roster cannot show is the tenant's to clean up: revoking the
+last accepted row is what removes the person, and in that same step the tenant
+withdraws every offer still open to them in the organization — including an
+owner offer an admin could not have withdrawn — and ends the application roles
+they held there, so nothing is left for them to accept their way back in with
+and a later invitation grants only what it names. It refuses the caller's own id
+outright (`400`), because revoking the row they manage with would strand the
+rest half-done — the page hides Remove on your own row for the same reason.
+Every one of these relays hands back what the tenant answered, and a plain
+member gets the same `404` for all of them that an unknown organization gets.
+Defining the organization's own roles is the one family left unwired; it takes
+the same token and the same tiers, listed in
 [`/docs/identity/organizations`](https://www.udibo.com/docs/identity/organizations).
 
 **What the roster cannot show.** The tenant lists accepted rows only, and the
@@ -341,6 +343,26 @@ The root middleware uses `requestLogger()` from `@udibo/oauth2/hono/log`.
 Request and response lines retain paths and parameter names while redacting
 every query value, including callback `code` and `state`. Configure proxy and
 tracing logs separately.
+
+## Sessions that survive a restart
+
+The BFF keeps its sessions in this app's own `sessions` table, through
+`data/session-store.ts`, rather than in the toolkit's encrypted cookie. The
+cookie-only store needs no database, and that is the whole of its appeal: its
+`destroy` cannot end a session, because the cookie _is_ the session and a copy
+of it keeps working until it expires — sign-out clears one browser and nothing
+else, and a deployment cannot end a session it has learned is compromised. A row
+in your database can be deleted, so here sign-out is a server-side fact, a
+restart keeps everyone signed in, and every instance on the database answers the
+same cookie. The table is built so that reading it gains an attacker little: the
+cookie value is a 256-bit random secret stored only as its SHA-256, so the rows
+cannot be turned into working cookies, and the session — tokens, claims and all
+— is one AES-256-GCM ciphertext under a key derived from `SESSION_SECRET` with a
+fresh nonce per write, bound to its own row, so the rows cannot be turned into
+tokens either. `SESSION_SECRET` accepts a list so the key can rotate without a
+sign-out: the first entry seals, every entry opens, and the old one can go once
+the 14-day session lifetime has passed. Expired rows are simply ignored by every
+read and purged on the next sign-in, so there is no job to schedule.
 
 ## Product pages
 

@@ -35,3 +35,19 @@ export const activity = pgTable("activity", {
   organizationId: text(),
   actorId: text(),
 }, (table) => [index().on(table.organizationId, table.occurredAt)]);
+
+/**
+ * One signed-in browser session, kept by `data/session-store.ts` so a session
+ * outlives a restart and every instance on this database answers the same
+ * cookie. The id is the SHA-256 of the cookie value, never the value itself,
+ * and `data` is the session — its tokens included — sealed with AES-256-GCM
+ * under `SESSION_SECRET`, so a copy of this table yields neither a working
+ * cookie nor a token. `expiresAt` is the one value in the clear: it is what a
+ * read filters on and what the store purges by, while the sealed session's
+ * own `createdAt` remains the bound that decides.
+ */
+export const sessions = pgTable("sessions", {
+  id: text().primaryKey(),
+  data: text().notNull(),
+  expiresAt: timestamp({ withTimezone: true }).notNull(),
+}, (table) => [index().on(table.expiresAt)]);

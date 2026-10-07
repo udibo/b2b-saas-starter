@@ -50,3 +50,31 @@ export const UDIBO_WEBHOOK_SECRET: string | undefined =
  * one locally; apply the schema with `deno task db:migrate` before first start.
  */
 export const DATABASE_URL: string = requiredEnv("DATABASE_URL");
+
+function sessionSecrets(configured: string): readonly string[] {
+  const secrets = configured.split(",").map((secret) => secret.trim());
+  if (secrets.some((secret) => secret === "")) {
+    throw new Error(
+      "SESSION_SECRET is a comma-separated list of secrets with no empty entries.",
+    );
+  }
+  const encoder = new TextEncoder();
+  if (secrets.some((secret) => encoder.encode(secret).byteLength < 32)) {
+    throw new Error(
+      "SESSION_SECRET entries must each have at least 32 bytes of entropy. The README shows how to generate one.",
+    );
+  }
+  return secrets;
+}
+
+/**
+ * The secrets the browser sessions in this app's database are encrypted
+ * under, from `SESSION_SECRET`: one value, or a comma-separated list. The
+ * first entry seals every new session; every entry is tried when one is read.
+ * To rotate, set `SESSION_SECRET=<new>,<old>`, deploy, and drop `<old>` after
+ * the session lifetime (14 days) has passed. Each entry needs at least 32
+ * bytes of real entropy, which the README shows how to generate.
+ */
+export const SESSION_SECRETS: readonly string[] = sessionSecrets(
+  requiredEnv("SESSION_SECRET"),
+);

@@ -19,6 +19,7 @@ export interface Project {
 }
 interface ProjectsBody {
   projects: Project[];
+  canCreate?: boolean;
 }
 
 export default function Projects() {
@@ -27,6 +28,7 @@ export default function Projects() {
     active ? "/api/projects" : null,
     "Could not load your projects. Ask an administrator if you need access.",
   );
+  const canCreate = projects.data?.canCreate === true;
   return (
     <>
       <title>{pageTitle("Projects")}</title>
@@ -35,6 +37,9 @@ export default function Projects() {
         description={active
           ? `Work shared with ${active.name}.`
           : "Your team's work, together."}
+        actions={canCreate && projects.data?.projects.length
+          ? <Link href="/app/projects/new">New project</Link>
+          : undefined}
       />
       {!active ? <OrganizationPicker /> : (
         <section
@@ -61,13 +66,23 @@ export default function Projects() {
             : null}
           {projects.data?.projects.length === 0
             ? (
-              <EmptyState
-                title="No projects yet"
-                description="Your team's projects will appear here."
-                action={
-                  <Link href="/app/settings/members">View your team</Link>
-                }
-              />
+              canCreate
+                ? (
+                  <EmptyState
+                    title="No projects yet"
+                    description={`Create the first project for ${active.name}.`}
+                    action={<Link href="/app/projects/new">New project</Link>}
+                  />
+                )
+                : (
+                  <EmptyState
+                    title="No projects yet"
+                    description="Projects your team creates will appear here. Ask an owner or administrator if you need to start one."
+                    action={
+                      <Link href="/app/settings/members">View your team</Link>
+                    }
+                  />
+                )
             )
             : null}
           {projects.data?.projects.length

@@ -4,6 +4,9 @@ import { deadline } from "@std/async";
 import { afterAll, beforeAll, describe, it } from "@std/testing/bdd";
 import { Client } from "pg";
 
+import { migrateDatabase } from "./db/migrate.ts";
+import { DEMO_ORGANIZATIONS, seedDatabase } from "./db/seed.ts";
+
 class Browser {
   #cookies = new Map<string, string>();
 
@@ -39,10 +42,13 @@ class Browser {
     throw new Error("sign-in exceeded ten redirects");
   }
 
-  async api(origin: string, path: string, method = "GET") {
+  async api(origin: string, path: string, method = "GET", body?: unknown) {
     const response = await this.fetch(`${origin}/api${path}`, {
       method,
-      headers: { "x-csrf": "1", origin },
+      headers: body === undefined
+        ? { "x-csrf": "1", origin }
+        : { "x-csrf": "1", origin, "content-type": "application/json" },
+      body: body === undefined ? undefined : JSON.stringify(body),
     });
     return { status: response.status, body: await response.json() };
   }
@@ -107,6 +113,7 @@ describe("the B2B demo", () => {
   const base = `b2b_demo_${crypto.randomUUID().slice(0, 8)}_%61`;
   const demoName = `${base}_demo`;
   const neighbor = `${base.replace("%61", "a")}_demo`;
+  const seededName = `${base.replace("%61", "a")}_seeded`;
   const configured = new URL(Deno.env.get("DATABASE_URL")!);
   let admin: Client;
 
@@ -119,7 +126,7 @@ describe("the B2B demo", () => {
   async function drop(): Promise<void> {
     if (!admin) return;
     try {
-      for (const name of [base, demoName, neighbor]) {
+      for (const name of [base, demoName, neighbor, seededName]) {
         await admin.query(`DROP DATABASE IF EXISTS "${name}" WITH (FORCE)`);
       }
     } finally {
@@ -161,6 +168,12 @@ describe("the B2B demo", () => {
       const projects = await browser.api(origin, "/projects");
       assertEquals(projects.status, 200);
       assertEquals(projects.body.organizationId, "demo-acme");
+      assertEquals(projects.body.canCreate, true);
+      const created = await browser.api(origin, "/projects", "POST", {
+        name: "Launch",
+      });
+      assertEquals(created.status, 201);
+      assertEquals(created.body.project.organizationId, "demo-acme");
       assertEquals(
         (await browser.api(
           origin,
@@ -172,6 +185,12 @@ describe("the B2B demo", () => {
       await browser.signIn(origin, "initech");
       const initech = await browser.api(origin, "/projects");
       assertEquals(initech.body.organizationId, "demo-initech");
+      assertEquals(initech.body.canCreate, false);
+      assertEquals(
+        (await browser.api(origin, "/projects", "POST", { name: "Launch" }))
+          .status,
+        403,
+      );
       assertEquals(
         (await browser.api(
           origin,
@@ -222,6 +241,34 @@ describe("the B2B demo", () => {
     }
   });
 
+  it("seeds the sample projects once, in the organizations the demo registers", async () => {
+    await admin.query(`CREATE DATABASE "${seededName}"`);
+    const seeded = new URL(configured);
+    seeded.pathname = `/${encodeURIComponent(seededName)}`;
+    await migrateDatabase(seeded.href);
+    await seedDatabase(seeded.href);
+    await seedDatabase(seeded.href);
+    const db = connection(seededName);
+    await db.connect();
+    try {
+      assertEquals(
+        (await db.query(
+          'SELECT id, organization_id AS "organizationId", name FROM projects ORDER BY id',
+        )).rows,
+        DEMO_ORGANIZATIONS.flatMap(({ id }) => [
+          { id: `${id}-onboarding`, organizationId: id, name: "Onboarding" },
+          { id: `${id}-roadmap`, organizationId: id, name: "Roadmap" },
+        ]),
+      );
+    } finally {
+      await db.end();
+    }
+    assertEquals(
+      DEMO_ORGANIZATIONS.map(({ id }) => id),
+      ["demo-acme", "demo-initech"],
+    );
+  });
+
   for (const person of ["grace", "alan", "newbie"]) {
     it(`runs the documented ${person} persona`, async () => {
       await withDemo(configured.href, [person], async (origin, output) => {
@@ -240,13 +287,20 @@ describe("the B2B demo", () => {
           assertEquals(organizations.body.organizations[0].roles, [
             person === "grace" ? "admin" : "member",
           ]);
-          await browser.api(origin, "/projects");
+          const listed = await browser.api(origin, "/projects");
+          assertEquals(listed.body.canCreate, false);
           assertEquals(
             (await browser.api(
               origin,
               "/projects/demo-acme-roadmap/archive",
               "POST",
             )).status,
+            403,
+          );
+          assertEquals(
+            (await browser.api(origin, "/projects", "POST", {
+              name: "Launch",
+            })).status,
             403,
           );
         }

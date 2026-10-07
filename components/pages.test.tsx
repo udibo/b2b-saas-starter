@@ -27,6 +27,7 @@ import { LiveRegion } from "./ui.tsx";
 import { type Workspace, WorkspaceContext } from "./workspace-context.tsx";
 import Projects from "@/routes/app/projects/index.tsx";
 import { ProjectDetailView } from "@/routes/app/projects/[projectId].tsx";
+import NewProject from "@/routes/app/projects/new.tsx";
 import Activity from "@/routes/app/activity.tsx";
 import Members from "@/routes/app/settings/members.tsx";
 import OrganizationSettings from "@/routes/app/settings/organization.tsx";
@@ -387,6 +388,28 @@ describe("workspace writes", () => {
     }
   });
 
+  it("refuses an organization name with hidden characters before sending it", async () => {
+    let writes = 0;
+    mount(<NewOrganization />, () => {
+      writes++;
+      return Promise.resolve({ status: 201, body: null });
+    });
+    const user = userEvent.setup();
+    fireEvent.change(screen.getByRole("textbox", { name: "Name" }), {
+      target: { value: "Acme\u202e" },
+    });
+    await user.type(screen.getByRole("textbox", { name: "Handle" }), "acme");
+    await user.click(
+      screen.getByRole("button", { name: "Create organization" }),
+    );
+    assert(
+      screen.getByText(
+        "Remove line breaks and hidden characters from the name.",
+      ),
+    );
+    assertEquals(writes, 0);
+  });
+
   it("validates organization fields, preserves input on failure, and sends only one create request", async () => {
     const sent = Promise.withResolvers<ApiAnswer>();
     let writes = 0;
@@ -559,6 +582,27 @@ describe("workspace writes", () => {
     }
   });
 
+  it("names the roster table apart from the region around it, so no two landmarks share a name", async () => {
+    mount(
+      <Members />,
+      rosterClient(() => Promise.reject(new Error("no delete")), {
+        members: [bob],
+        invitations: [pendingInvitation],
+      }),
+    );
+    await screen.findByRole("table", { name: "Members and invitations" });
+    const names = screen.getAllByRole("region").map((region) =>
+      region.getAttribute("aria-label")
+    );
+    assertEquals(
+      names.filter((name, index) => names.indexOf(name) !== index),
+      [],
+      `regions named ${
+        JSON.stringify(names)
+      } must each have a name of their own`,
+    );
+  });
+
   it("removes a person with one control however many roles they hold", async () => {
     const deleted: string[] = [];
     const state = {
@@ -662,39 +706,6 @@ describe("workspace writes", () => {
     email: "ada@example.com",
     acceptedAt: "2026-09-01T00:00:00.000Z",
   };
-
-  it("says an unswept higher-tier offer still stands, in product words", async () => {
-    const state = { members: [bob], invitations: [] };
-    mount(
-      <Members />,
-      rosterClient(() => {
-        state.members = [];
-        return Promise.resolve({
-          status: 200,
-          body: {
-            code: "higher_tier_offer_unswept",
-            detail:
-              "Every role the member held is revoked, but an offer of a tier you do not hold could not be checked or withdrawn; an owner can.",
-          },
-        });
-      }, state),
-    );
-    const user = userEvent.setup();
-    await user.click(await screen.findByRole("button", { name: "Remove Bob" }));
-    await user.click(
-      within(screen.getByRole("dialog", { name: "Remove Bob?" })).getByRole(
-        "button",
-        { name: "Remove member" },
-      ),
-    );
-    await screen.findAllByText(
-      "Removed Bob from Acme. If an owner invited them to a higher role, that invitation still stands — ask an owner to remove them too.",
-    );
-    assertFalse(screen.queryByText(/could not be checked/));
-    await waitFor(() =>
-      assertFalse(screen.queryByRole("button", { name: "Remove Bob" }))
-    );
-  });
 
   it("words a self-removal refusal by its code, and any other 400 as a plain failure", async () => {
     for (
@@ -1170,5 +1181,239 @@ describe("workspace writes", () => {
     } finally {
       sent.resolve({ status: 502, body: null });
     }
+  });
+});
+
+describe("project creation", () => {
+  const roadmap = {
+    id: "roadmap",
+    name: "Roadmap",
+    organizationId: "acme",
+    archived: false,
+  };
+
+  it("offers New project from an empty list to a person who may create one", async () => {
+    mount(
+      <Projects />,
+      () =>
+        Promise.resolve({
+          status: 200,
+          body: { projects: [], canCreate: true },
+        }),
+    );
+    const empty = (await screen.findByRole("heading", {
+      name: "No projects yet",
+    })).parentElement;
+    assert(empty);
+    assertEquals(
+      within(empty).getByRole("link", { name: "New project" }).getAttribute(
+        "href",
+      ),
+      "/app/projects/new",
+    );
+    assertEquals(
+      screen.getAllByRole("link", { name: "New project" }).length,
+      1,
+    );
+    assertFalse(screen.queryByRole("link", { name: "View your team" }));
+  });
+
+  it("explains an empty list to a person who may not create projects, and offers no New project", async () => {
+    mount(
+      <Projects />,
+      () =>
+        Promise.resolve({
+          status: 200,
+          body: { projects: [], canCreate: false },
+        }),
+    );
+    await screen.findByRole("heading", { name: "No projects yet" });
+    assert(
+      screen.getByText(
+        "Projects your team creates will appear here. Ask an owner or administrator if you need to start one.",
+      ),
+    );
+    assertFalse(screen.queryByRole("link", { name: "New project" }));
+    assertFalse(screen.queryByRole("button", { name: /details|why/i }));
+    assertFalse(document.querySelector("details"));
+  });
+
+  it("offers New project above a list only to a person who may create one", async () => {
+    const allowed = mount(
+      <Projects />,
+      () =>
+        Promise.resolve({
+          status: 200,
+          body: { projects: [roadmap], canCreate: true },
+        }),
+    );
+    await screen.findByRole("link", { name: "Roadmap" });
+    assertEquals(
+      screen.getByRole("link", { name: "New project" }).getAttribute("href"),
+      "/app/projects/new",
+    );
+    allowed.unmount();
+    mount(
+      <Projects />,
+      () =>
+        Promise.resolve({
+          status: 200,
+          body: { projects: [roadmap], canCreate: false },
+        }),
+    );
+    await screen.findByRole("link", { name: "Roadmap" });
+    assertFalse(screen.queryByRole("link", { name: "New project" }));
+  });
+
+  function mountNewProject(
+    write: ApiClient["callApi"],
+    canCreate = true,
+  ): RenderResult {
+    return mount(
+      <Routes>
+        <Route path="/app/projects/new" element={<NewProject />} />
+        <Route path="/app/projects/:projectId" element={<p>Opened</p>} />
+      </Routes>,
+      (path, init) =>
+        init?.method === "POST" ? write(path, init) : Promise.resolve({
+          status: 200,
+          body: { projects: [], canCreate },
+        }),
+      workspace(),
+      "/app/projects/new",
+    );
+  }
+
+  it("explains to a person who may not create projects instead of showing the form", async () => {
+    let writes = 0;
+    mountNewProject(() => {
+      writes++;
+      return Promise.resolve({ status: 201, body: null });
+    }, false);
+    await screen.findByRole("heading", {
+      name: "You can't create projects here",
+    });
+    assert(
+      screen.getByText(
+        "Ask an owner or administrator of Acme if you need to start a project.",
+      ),
+    );
+    assertFalse(screen.queryByRole("textbox", { name: "Name" }));
+    assertFalse(screen.queryByRole("button", { name: "Create project" }));
+    assertFalse(document.querySelector("details"));
+    assertEquals(writes, 0);
+  });
+
+  it("refuses a name with hidden characters or nothing visible before sending it", async () => {
+    let writes = 0;
+    mountNewProject(() => {
+      writes++;
+      return Promise.resolve({ status: 201, body: null });
+    });
+    const user = userEvent.setup();
+    const input = await screen.findByRole("textbox", { name: "Name" });
+    for (
+      const [typed, copy] of [
+        ["\u200b", "Remove line breaks and hidden characters from the name."],
+        [
+          "Launch\u202e",
+          "Remove line breaks and hidden characters from the name.",
+        ],
+        ["\u3164", "Enter a project name."],
+      ]
+    ) {
+      fireEvent.change(input, { target: { value: typed } });
+      await user.click(screen.getByRole("button", { name: "Create project" }));
+      assert(screen.getByText(copy), typed);
+      assert(document.activeElement === input);
+    }
+    assertEquals(writes, 0);
+  });
+
+  it("shows the API's name refusal on the field", async () => {
+    mountNewProject(() =>
+      Promise.resolve({
+        status: 400,
+        body: { code: "invalid_project_name", reason: "too_long" },
+      })
+    );
+    const user = userEvent.setup();
+    await user.type(
+      await screen.findByRole("textbox", { name: "Name" }),
+      "Launch",
+    );
+    await user.click(screen.getByRole("button", { name: "Create project" }));
+    await screen.findByText("Use a name of 100 characters or fewer.");
+    assert(
+      document.activeElement ===
+        screen.getByRole("textbox", { name: "Name" }),
+    );
+  });
+
+  it("requires a name, sends one create request with only the name, and opens the new project", async () => {
+    const sent = Promise.withResolvers<ApiAnswer>();
+    const writes: { path: string; body: unknown }[] = [];
+    const result = mountNewProject((path, init) => {
+      writes.push({ path, body: JSON.parse(String(init?.body)) });
+      return sent.promise;
+    });
+    try {
+      const user = userEvent.setup();
+      await user.click(
+        await screen.findByRole("button", { name: "Create project" }),
+      );
+      assert(
+        document.activeElement ===
+          screen.getByRole("textbox", { name: "Name" }),
+      );
+      assert(screen.getByText("Enter a project name."));
+      assertEquals(writes.length, 0);
+      await user.type(
+        screen.getByRole("textbox", { name: "Name" }),
+        "  Launch  ",
+      );
+      const form = result.container.querySelector("form");
+      assert(form);
+      fireEvent.submit(form);
+      fireEvent.submit(form);
+      assertEquals(writes, [{
+        path: "/api/projects",
+        body: { name: "Launch" },
+      }]);
+      await act(async () => {
+        sent.resolve({
+          status: 201,
+          body: { project: { ...roadmap, id: "launch", name: "Launch" } },
+        });
+        await sent.promise;
+      });
+      await screen.findByText("Opened");
+    } finally {
+      sent.resolve({ status: 502, body: null });
+    }
+  });
+
+  it("keeps the name and says so when the organization refuses the new project", async () => {
+    mountNewProject(() =>
+      Promise.resolve({
+        status: 403,
+        body: { code: "project_create_forbidden" },
+      })
+    );
+    const user = userEvent.setup();
+    await user.type(
+      await screen.findByRole("textbox", { name: "Name" }),
+      "Launch",
+    );
+    await user.click(screen.getByRole("button", { name: "Create project" }));
+    await screen.findAllByText(
+      "You cannot create projects in this organization. Ask an owner or administrator.",
+    );
+    assertEquals(
+      (screen.getByRole("textbox", { name: "Name" }) as HTMLInputElement)
+        .value,
+      "Launch",
+    );
+    assertFalse(screen.queryByText("Opened"));
   });
 });
