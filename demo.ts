@@ -10,11 +10,12 @@ import { getEnv } from "@udibo/juniper/utils/env";
 import { createFakeTenant } from "@udibo/oauth2/testing";
 
 import { migrateDatabase } from "./db/migrate.ts";
+import { DEMO_ORGANIZATIONS, seedDatabase } from "./db/seed.ts";
 
 const PERSONAS = {
-  ada: "Owner in Acme; member in Initech. Archives only in Acme.",
-  grace: "Admin in Acme. Manages the team; cannot archive projects.",
-  alan: "Member in Acme. Reads projects; cannot archive or invite.",
+  ada: "Owner in Acme; member in Initech. Creates and archives only in Acme.",
+  grace: "Admin in Acme. Manages the team; cannot create or archive projects.",
+  alan: "Member in Acme. Reads projects; cannot create, archive or invite.",
   newbie: "No memberships. Create an organization to get started.",
 };
 
@@ -60,6 +61,7 @@ async function prepareDatabase(configured: URL, reset: boolean): Promise<URL> {
   const url = new URL(configured);
   url.pathname = `/${encodeURIComponent(name)}`;
   await migrateDatabase(url.href);
+  await seedDatabase(url.href);
   return url;
 }
 
@@ -97,12 +99,9 @@ async function main(): Promise<void> {
     secret: clientSecret,
     redirectUris: [`${appOrigin}/auth/callback`],
   });
-  tenant.addOrganization({ id: "demo-acme", slug: "acme", name: "Acme" });
-  tenant.addOrganization({
-    id: "demo-initech",
-    slug: "initech",
-    name: "Initech",
-  });
+  for (const organization of DEMO_ORGANIZATIONS) {
+    tenant.addOrganization(organization);
+  }
   for (const name of Object.keys(PERSONAS)) {
     await tenant.addUser({
       id: name,
@@ -114,7 +113,7 @@ async function main(): Promise<void> {
   }
   tenant.addMember("demo-acme", "ada", {
     roles: ["owner"],
-    permissions: ["projects:archive"],
+    permissions: ["projects:archive", "projects:write"],
   });
   tenant.addMember("demo-initech", "ada", { roles: ["member"] });
   tenant.addMember("demo-acme", "grace", { roles: ["admin"] });
@@ -126,11 +125,9 @@ async function main(): Promise<void> {
     },
   );
 
-  const webhookKey = crypto.getRandomValues(new Uint8Array(32));
-  const webhookSecret = `whsec_${
-    btoa(String.fromCharCode(...webhookKey)).replaceAll("+", "-")
-      .replaceAll("/", "_").replace(/=+$/, "")
-  }`;
+  const randomSecret = () =>
+    btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32))))
+      .replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "");
   for (
     const [name, value] of Object.entries({
       APP_ENV: "development",
@@ -138,7 +135,8 @@ async function main(): Promise<void> {
       UDIBO_ISSUER: tenant.issuer,
       UDIBO_CLIENT_ID: clientId,
       UDIBO_CLIENT_SECRET: clientSecret,
-      UDIBO_WEBHOOK_SECRET: webhookSecret,
+      UDIBO_WEBHOOK_SECRET: `whsec_${randomSecret()}`,
+      SESSION_SECRET: randomSecret(),
       DATABASE_URL: databaseUrl.href,
     })
   ) Deno.env.set(name, value);
@@ -157,7 +155,7 @@ async function main(): Promise<void> {
     ),
     "",
     "Restart with another name to switch person: deno task demo grace",
-    "As ada, archive a project in Acme, then switch to Initech and try again.",
+    "As ada, create and archive a project in Acme, then switch to Initech and try again.",
     "The demo tenant does not send email or webhooks. Team activity stays empty.",
     "Use --reset to recreate only the demo database. Identity changes reset on restart.",
     "Ctrl-C stops the demo.",

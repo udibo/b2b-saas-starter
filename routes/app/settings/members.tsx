@@ -180,10 +180,6 @@ export default function Members() {
     switch (status) {
       case 204:
         return `Removed ${person.name} from ${active?.name}.`;
-      case 200:
-        return code === "higher_tier_offer_unswept"
-          ? `Removed ${person.name} from ${active?.name}. If an owner invited them to a higher role, that invitation still stands — ask an owner to remove them too.`
-          : `Removed ${person.name} from ${active?.name}.`;
       case 403:
         return `Only an owner can remove ${person.name}, who is an owner here.`;
       case 409:
@@ -335,7 +331,7 @@ export default function Members() {
             : null}
           {people.length || openInvitations.length
             ? (
-              <Table label="Team members">
+              <Table label="Members and invitations">
                 <TableHeader>
                   <TableRow>
                     <TableHead>Name</TableHead>

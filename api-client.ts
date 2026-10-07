@@ -51,5 +51,11 @@ export function problemFor(body: unknown, fallback: string): string {
   if (code === "archive_forbidden") {
     return "You cannot archive this project. Ask an owner or administrator.";
   }
+  if (code === "project_create_forbidden") {
+    return "You cannot create projects in this organization. Ask an owner or administrator.";
+  }
+  if (code === "organization_required") {
+    return "Choose an organization before creating a project.";
+  }
   return fallback;
 }

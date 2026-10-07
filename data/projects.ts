@@ -23,17 +23,6 @@ export interface Project {
   archived: boolean;
 }
 
-const STARTERS = ["Onboarding", "Roadmap"];
-
-function starterSet(organizationId: string): Project[] {
-  return STARTERS.map((name) => ({
-    id: `${organizationId}-${name.toLowerCase()}`,
-    name,
-    organizationId,
-    archived: false,
-  }));
-}
-
 function toProject(row: typeof projects.$inferSelect): Project {
   return {
     id: row.id,
@@ -43,26 +32,31 @@ function toProject(row: typeof projects.$inferSelect): Project {
   };
 }
 
-/**
- * The organization's projects, provisioning the starter set the first time the
- * app sees it — a real app does this when it learns an organization exists.
- * Safe under concurrent first requests: the ids are deterministic, so a second
- * insert of the same set is a no-op rather than a duplicate.
- */
+/** The organization's projects by name. A read only: it never writes a row. */
 export async function projectsFor(organizationId: string): Promise<Project[]> {
   const existing = await db.select().from(projects).where(
     eq(projects.organizationId, organizationId),
   ).orderBy(projects.name);
-  if (existing.length > 0) return existing.map(toProject);
-  await db.insert(projects).values(starterSet(organizationId))
-    .onConflictDoNothing();
-  const seeded = await db.select().from(projects).where(
-    eq(projects.organizationId, organizationId),
-  ).orderBy(projects.name);
-  return seeded.map(toProject);
+  return existing.map(toProject);
 }
 
-/** The project with this id, or `undefined` — never provisions anything. */
+/**
+ * Creates a project in `organizationId` under a new id. The caller decides the
+ * organization from the credential, never from the request body.
+ */
+export async function createProject(
+  organizationId: string,
+  name: string,
+): Promise<Project> {
+  const [row] = await db.insert(projects).values({
+    id: crypto.randomUUID(),
+    organizationId,
+    name,
+  }).returning();
+  return toProject(row);
+}
+
+/** The project with this id, or `undefined`. */
 export async function findProject(
   projectId: string,
 ): Promise<Project | undefined> {

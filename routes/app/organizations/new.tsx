@@ -10,6 +10,12 @@ import {
   PageHeader,
   useAnnounce,
 } from "@/components/ui.tsx";
+import {
+  NAME_LIMIT,
+  nameProblem,
+  nameProblemCopy,
+  refusedNameProblem,
+} from "@/names.ts";
 
 export default function NewOrganization() {
   const { send } = useApiClient();
@@ -24,8 +30,9 @@ export default function NewOrganization() {
   const announce = useAnnounce();
   async function create(): Promise<void> {
     if (busy.current) return;
+    const problem = nameProblem(name.trim());
     const invalid = {
-      name: name.trim() ? undefined : "Enter an organization name.",
+      name: problem ? nameProblemCopy(problem, "organization") : undefined,
       slug: /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(slug.trim())
         ? undefined
         : "Use lowercase letters, numbers, and single hyphens.",
@@ -52,6 +59,12 @@ export default function NewOrganization() {
             encodeURIComponent(organization.slug)
           }&return_to=${encodeURIComponent("/app/projects")}`,
         );
+        return;
+      }
+      const refusedName = refusedNameProblem(result.body);
+      if (result.status === 400 && refusedName) {
+        setErrors({ name: nameProblemCopy(refusedName, "organization") });
+        nameRef.current?.focus();
         return;
       }
       if (result.status === 409) {
@@ -101,7 +114,7 @@ export default function NewOrganization() {
               ref={nameRef}
               name="name"
               autoComplete="organization"
-              maxLength={100}
+              maxLength={NAME_LIMIT}
               value={name}
               onChange={(event) => setName(event.target.value)}
               className="text-base sm:text-sm"

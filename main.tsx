@@ -42,6 +42,10 @@ export const client = new Client({
           index: () => import("./routes/app/projects/index.tsx"),
           children: [
             {
+              path: "new",
+              main: () => import("./routes/app/projects/new.tsx"),
+            },
+            {
               path: ":projectId",
               main: () => import("./routes/app/projects/[projectId].tsx"),
             },

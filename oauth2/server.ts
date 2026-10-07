@@ -23,10 +23,13 @@ import { IntrospectionTokenReader } from "@udibo/oauth2/server/resource";
 import { REALM } from "@/brand.ts";
 import {
   APP_ORIGIN,
+  SESSION_SECRETS,
   UDIBO_CLIENT_ID,
   UDIBO_CLIENT_SECRET,
   UDIBO_ISSUER,
 } from "@/config.ts";
+import { DatabaseSessionStore } from "@/data/session-store.ts";
+import { db } from "@/db/mod.ts";
 
 /** The signed-in user as this app sees them, projected from introspection. */
 export interface TenantUser {
@@ -93,7 +96,10 @@ export const resourceServer = new HonoResourceServer<TenantClient, TenantUser>({
 
 /**
  * The confidential client and the browser session it owns. Tokens stay
- * server-side; `/auth/*` is the only thing the React app talks to.
+ * server-side — in the `sessions` table, sealed by `data/session-store.ts`
+ * under `SESSION_SECRET`, so a session survives a restart and every instance
+ * on the database honours the same cookie; `/auth/*` is the only thing the
+ * React app talks to.
  *
  * `organization` is the one authorize parameter a login link may choose, which
  * is how the dashboard's switcher re-mints a credential for another
@@ -123,6 +129,7 @@ export const resourceServer = new HonoResourceServer<TenantClient, TenantUser>({
 export const bff: HonoBff = new HonoBff({
   client: oauthClient,
   resourceServer,
+  sessionStore: new DatabaseSessionStore({ db, secrets: SESSION_SECRETS }),
   defaultReturnTo: "/",
   forwardedParams: ["organization"],
   onCallbackError: (c, error) =>

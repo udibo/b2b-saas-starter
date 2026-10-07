@@ -18,6 +18,12 @@ import {
   type Organization,
   useWorkspace,
 } from "@/components/workspace-context.tsx";
+import {
+  NAME_LIMIT,
+  nameProblem,
+  nameProblemCopy,
+  refusedNameProblem,
+} from "@/names.ts";
 
 const SESSION_ENDED = "Your session ended. Sign in again to continue.";
 const HANDLE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
@@ -55,8 +61,9 @@ function RenameForm({ organization }: { organization: Organization }) {
   }
   async function save(): Promise<void> {
     if (busy.current) return;
+    const problem = nameProblem(name.trim());
     const invalid = {
-      name: name.trim() ? undefined : "Enter an organization name.",
+      name: problem ? nameProblemCopy(problem, "organization") : undefined,
       slug: HANDLE.test(slug.trim())
         ? undefined
         : "Use lowercase letters, numbers, and single hyphens.",
@@ -89,6 +96,12 @@ function RenameForm({ organization }: { organization: Organization }) {
       if (result.status === 200) {
         show("Saved.");
         await organizations.reload();
+        return;
+      }
+      const refusedName = refusedNameProblem(result.body);
+      if (result.status === 400 && refusedName) {
+        setErrors({ name: nameProblemCopy(refusedName, "organization") });
+        nameRef.current?.focus();
         return;
       }
       if (result.status === 409) {
@@ -127,7 +140,7 @@ function RenameForm({ organization }: { organization: Organization }) {
             ref={nameRef}
             name="name"
             autoComplete="organization"
-            maxLength={120}
+            maxLength={NAME_LIMIT}
             value={name}
             onChange={(event) => setName(event.target.value)}
             className="text-base sm:text-sm"
