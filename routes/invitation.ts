@@ -29,6 +29,7 @@
 
 import { redirect } from "react-router";
 import type { AnyParams, RouteLoaderArgs } from "@udibo/juniper";
+import { safeReturnTo } from "@udibo/oauth2/url";
 
 import { APP_ORIGIN } from "@/config.ts";
 import { bff } from "@/oauth2/server.ts";
@@ -66,7 +67,7 @@ function ownPath(value: string | null): string | null {
     return null;
   }
   if (url.origin !== APP_ORIGIN || url.pathname === LANDING_PATH) return null;
-  return `${url.pathname}${url.search}`;
+  return safeReturnTo(`${url.pathname}${url.search}`, "") || null;
 }
 
 export function loader(

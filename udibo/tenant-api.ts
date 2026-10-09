@@ -131,6 +131,22 @@ export interface RoleOption {
   name: string;
 }
 
+/**
+ * One application role a member holds inside an organization. `id` is what
+ * {@linkcode revokeMemberRole} takes; a built-in role another surface placed
+ * there has no row, so `id` is `null` and `builtInRole` is the slug to revoke
+ * it by instead. `organizationId` is set when the role is one the
+ * organization defined for itself, which `member-roles` never lists.
+ */
+export interface HeldRole {
+  id: string | null;
+  builtInRole: string | null;
+  organizationId: string | null;
+  slug: string;
+  name: string;
+  permissions: string[];
+}
+
 /** An application-role grant inside an organization, as the tenant stored it. */
 export interface RoleAssignment {
   id: string;
@@ -418,7 +434,8 @@ export function deleteOrganization(
 
 /**
  * The roles an invitation to the organization may name — the built-in tiers
- * and your application roles, by slug and name. Managers only: below `owner`
+ * and your application roles, by slug and name, each application role with the
+ * id {@linkcode grantMemberRole} takes. Managers only: below `owner`
  * or `admin` the tenant answers the same `404` an unknown organization gets.
  *
  * @throws {TenantApiError} when the tenant refuses for a reason the caller
@@ -458,6 +475,30 @@ export function revokeMembership(
     organizationPath(
       organizationId,
       `/members/${encodeURIComponent(userId)}/${encodeURIComponent(role)}`,
+    ),
+    authorization,
+  );
+}
+
+/**
+ * The application roles a member holds inside this organization — not their
+ * membership tiers, which the roster lists, and not roles held tenant-wide or
+ * in another organization. Managers only; a plain member, a pending member, a
+ * non-member and an unknown user all answer the same `404`.
+ *
+ * @throws {TenantApiError} when the tenant refuses for a reason the caller
+ * cannot cause
+ */
+export function listMemberAppRoles(
+  authorization: string,
+  organizationId: string,
+  userId: string,
+): Promise<TenantWrite<HeldRole[]>> {
+  return answered<HeldRole[]>(
+    "GET",
+    organizationPath(
+      organizationId,
+      `/members/${encodeURIComponent(userId)}/roles`,
     ),
     authorization,
   );

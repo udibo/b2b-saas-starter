@@ -23,6 +23,7 @@ import { pageTitle, REALM } from "./brand.ts";
 import { migrateDatabase } from "./db/migrate.ts";
 
 const CLIENT = { id: "b2b-saas", secret: "b2b-saas-secret" };
+const HOSTILE_USERNAME = `</script><img src=x onerror=alert(1)>"'&`;
 
 function closeQuietly(connection: Deno.Conn): void {
   try {
@@ -270,6 +271,8 @@ describe("the b2b-saas app", () => {
   const databaseName = `b2b_saas_test_${crypto.randomUUID().slice(0, 8)}`;
   /** Every access token the app has presented to the tenant for introspection. */
   const introspected = new Set<string>();
+  /** The application role a manager of Org H grants and revokes. */
+  let projectLeadId: string;
 
   /** Starts the app the way the README configures it, on an OS-assigned port. */
   async function startApp(
@@ -280,7 +283,11 @@ describe("the b2b-saas app", () => {
     const child = new Deno.Command(Deno.execPath(), {
       args: ["run", "-P=serve", "--env-file", "main.ts"],
       cwd: import.meta.dirname,
-      env: { ...env, DENO_SERVE_ADDRESS: "tcp:127.0.0.1:0" },
+      env: {
+        ...env,
+        DENO_SERVE_ADDRESS: "tcp:127.0.0.1:0",
+        OTEL_DENO: "false",
+      },
       stdout: "null",
       stderr: "piped",
     }).spawn();
@@ -324,6 +331,11 @@ describe("the b2b-saas app", () => {
       permissions: ["projects:read"],
     });
     await tenant.addUser({ id: "bob", username: "bob" });
+    await tenant.addUser({
+      id: "hostile",
+      username: HOSTILE_USERNAME,
+      permissions: ["projects:read"],
+    });
     tenant.addOrganization({ id: "org-a", slug: "a", name: "Org A" });
     tenant.addOrganization({ id: "org-b", slug: "b", name: "Org B" });
     tenant.addOrganization({ id: "org-c", slug: "c", name: "Org C" });
@@ -358,6 +370,26 @@ describe("the b2b-saas app", () => {
       permissions: ["projects:write"],
     });
     tenant.addMember("org-g", "wren", { roles: ["member"] });
+    tenant.addOrganization({ id: "org-h", slug: "h", name: "Org H" });
+    await tenant.addUser({
+      id: "hana",
+      username: "hana",
+      name: "Hana",
+      permissions: ["projects:read"],
+    });
+    await tenant.addUser({
+      id: "milo",
+      username: "milo",
+      name: "Milo",
+      permissions: ["projects:read"],
+    });
+    tenant.addMember("org-h", "hana", { roles: ["owner"] });
+    tenant.addMember("org-h", "milo", { roles: ["member"] });
+    projectLeadId = tenant.defineOrganizationRole({
+      slug: "project-lead",
+      name: "Project lead",
+      permissions: ["projects:archive"],
+    });
 
     const databaseUrl = new URL(Deno.env.get("DATABASE_URL")!);
     await onDatabaseServer(`CREATE DATABASE "${databaseName}"`);
@@ -365,7 +397,7 @@ describe("the b2b-saas app", () => {
     await migrateDatabase(databaseUrl.href);
     await insertProjects(
       databaseUrl.href,
-      ["org-a", "org-b", "org-c"].flatMap((organizationId) =>
+      ["org-a", "org-b", "org-c", "org-h"].flatMap((organizationId) =>
         ["Onboarding", "Roadmap"].map((name) => ({
           id: `${organizationId}-${name.toLowerCase()}`,
           organizationId,
@@ -568,6 +600,66 @@ describe("the b2b-saas app", () => {
     );
     const missing = await fetch(`${appOrigin}/nope`);
     assertStringIncludes(await missing.text(), "Page not found");
+  });
+
+  const schemeRelativeReturnTargets: Record<string, string> = {
+    "a dot segment ahead of the second slash": "/.//evil.example/x",
+    "a percent-encoded dot segment": "/%2e//evil.example",
+    "a backslash standing in for the second slash": "/.\\/evil.example/x",
+    "a backslash after the first slash": "/\\evil.example/x",
+  };
+
+  for (
+    const [description, returnTo] of Object.entries(
+      schemeRelativeReturnTargets,
+    )
+  ) {
+    it(`never hands the person on to another host through ${description} in return_to`, async () => {
+      const bare = await fetch(
+        `${appOrigin}/invitation?return_to=${encodeURIComponent(returnTo)}`,
+        { redirect: "manual" },
+      );
+      await bare.body?.cancel();
+      assertEquals(
+        [bare.status, bare.headers.get("location")],
+        [302, "/"],
+        "a browser reads a Location that starts with two slashes as another host, so a path that only reaches two slashes after normalization must be dropped like any other destination this app cannot vouch for",
+      );
+
+      const outcome = await fetch(
+        `${appOrigin}/invitation?organization-invite=expired&return_to=${
+          encodeURIComponent(returnTo)
+        }`,
+      );
+      const html = await outcome.text();
+      assertEquals(outcome.status, 200);
+      assertFalse(
+        html.includes("evil.example"),
+        "the outcome page links onward to the destination, and a scheme-relative one would send the reader to another host",
+      );
+      assertStringIncludes(html, 'href="/"');
+    });
+  }
+
+  it("still hands the person on to a path of this app, however it is spelled", async () => {
+    const handedOn = async (returnTo: string): Promise<string | null> => {
+      const response = await fetch(
+        `${appOrigin}/invitation?return_to=${encodeURIComponent(returnTo)}`,
+        { redirect: "manual" },
+      );
+      await response.body?.cancel();
+      return response.headers.get("location");
+    };
+    assertEquals(
+      await handedOn("/app/projects?view=active"),
+      "/app/projects?view=active",
+    );
+    assertEquals(await handedOn("/app/./projects"), "/app/projects");
+    assertEquals(
+      await handedOn(`${appOrigin}/app/projects?joined=1`),
+      "/app/projects?joined=1",
+    );
+    assertEquals(await handedOn("/invitation"), "/");
   });
 
   for (
@@ -919,6 +1011,114 @@ describe("the b2b-saas app", () => {
     assertEquals(asMember.body.error, "refused_by_tenant");
   });
 
+  const heldBy = async (userId: string) => {
+    const held = await api(
+      "hana",
+      `/organizations/org-h/members/${userId}/roles`,
+    );
+    assertEquals(held.status, 200);
+    return (held.body.roles as { id: string | null; name: string }[]).map((
+      role,
+    ) => ({ id: role.id, name: role.name }));
+  };
+
+  const archivesInOrgH = async () =>
+    (await api("milo", "/projects/org-h-roadmap/archive", {
+      method: "POST",
+    })).status;
+
+  it("grants an application role the way the App access screen does, and archive is allowed in that organization from then on", async () => {
+    const options = await api("hana", "/organizations/org-h/member-roles");
+    const lead = (options.body.roles as { id?: string; slug: string }[]).find(
+      (role) => role.slug === "project-lead",
+    );
+    assertEquals(
+      lead?.id,
+      projectLeadId,
+      "the screen picks the role by the id member-roles lists",
+    );
+    assertEquals(await heldBy("milo"), []);
+    assertEquals(await archivesInOrgH(), 403);
+    const granted = await api(
+      "hana",
+      "/organizations/org-h/members/milo/roles",
+      {
+        method: "POST",
+        body: { roleId: lead?.id },
+      },
+    );
+    assertEquals(granted.status, 201);
+    assertEquals(
+      await heldBy("milo"),
+      [{ id: projectLeadId, name: "Project lead" }],
+      "the member's roles list the grant, which is what the screen shows after it",
+    );
+    assertEquals(
+      await archivesInOrgH(),
+      200,
+      "the tenant answers the archive check live, so the role counts on the next request",
+    );
+  });
+
+  it("revokes an application role from the App access screen, and archive is refused again", async () => {
+    const path = `/organizations/org-h/members/milo/roles/${projectLeadId}`;
+    assertEquals(await heldBy("milo"), [{
+      id: projectLeadId,
+      name: "Project lead",
+    }]);
+    assertEquals((await api("hana", path, { method: "DELETE" })).status, 204);
+    assertEquals(await heldBy("milo"), []);
+    assertEquals(await archivesInOrgH(), 403);
+    const again = await api("hana", path, { method: "DELETE" });
+    assertEquals(
+      [again.status, again.body.error],
+      [404, "refused_by_tenant"],
+      "a role the member no longer holds is the tenant's refusal to hand back, not a second success",
+    );
+  });
+
+  it("refuses App access reads and writes to a plain member exactly as for an organization that does not exist", async () => {
+    const grantPath = "/organizations/org-h/members/hana/roles";
+    const reads = await api("milo", grantPath);
+    const unknown = await api(
+      "milo",
+      "/organizations/org-nope/members/hana/roles",
+    );
+    assertEquals([reads.status, unknown.status], [404, 404]);
+    assertEquals(reads.body, unknown.body);
+    const grant = await api("milo", "/organizations/org-h/members/milo/roles", {
+      method: "POST",
+      body: { roleId: projectLeadId },
+    });
+    assertEquals([grant.status, grant.body.error], [404, "refused_by_tenant"]);
+    assertEquals(
+      await heldBy("milo"),
+      [],
+      "the refused grant wrote nothing: belonging to an organization is not managing it",
+    );
+    assertEquals(
+      (await api("hana", "/organizations/org-h/members/hana/roles", {
+        method: "POST",
+        body: { roleId: projectLeadId },
+      })).status,
+      201,
+    );
+    const revoke = await api(
+      "milo",
+      `/organizations/org-h/members/hana/roles/${projectLeadId}`,
+      { method: "DELETE" },
+    );
+    assertEquals([revoke.status, revoke.body.error], [
+      404,
+      "refused_by_tenant",
+    ]);
+    assertEquals(
+      await heldBy("hana"),
+      [{ id: projectLeadId, name: "Project lead" }],
+      "the refused revoke took nothing away",
+    );
+  });
+
   it("withdraws an open invitation, and a plain member can neither list nor withdraw one", async () => {
     const invited = await api("amy", "/organizations/org-d/invitations", {
       method: "POST",
@@ -1224,6 +1424,263 @@ describe("the b2b-saas app", () => {
     assertEquals((await sessionRows()).length, before - 1);
   });
 
+  async function page(
+    path: string,
+    cookie?: string,
+  ): Promise<{ response: Response; html: string }> {
+    const response = await fetch(`${appOrigin}${path}`, {
+      headers: cookie ? { cookie: `${SESSION_COOKIE}=${cookie}` } : {},
+      redirect: "manual",
+    });
+    return { response, html: await response.text() };
+  }
+
+  function assertSignedInShell(html: string, name: string): void {
+    assertStringIncludes(html, '<nav aria-label="Primary"');
+    assertStringIncludes(html, 'aria-label="Your account"');
+    assertStringIncludes(html, `<span class="min-w-0 truncate">${name}</span>`);
+    assertFalse(html.includes("Your session ended"));
+  }
+
+  function assertSessionEnded(html: string): void {
+    assertStringIncludes(html, "Your session ended</h1>");
+    assertStringIncludes(html, 'href="/auth/login?return_to=');
+    assertEquals(html.match(/<h1[\s>]/g)?.length, 1);
+    assertFalse(html.includes('aria-label="Your account"'));
+    assertFalse(html.includes('<nav aria-label="Primary"'));
+  }
+
+  it("renders the signed-in shell on the server for a live session, with the person's name", async () => {
+    const browser = await signedIn("ada", "org-a");
+    const cookie = browser.cookie(SESSION_COOKIE)!;
+    for (
+      const path of [
+        "/app/projects",
+        "/app/projects/org-a-roadmap",
+        "/app/settings/members",
+        "/app/activity",
+      ]
+    ) {
+      const { response, html } = await page(path, cookie);
+      assertEquals(response.status, 200, path);
+      assertSignedInShell(html, "ada");
+    }
+  });
+
+  it("sends a document built from a person's session with a private, no-store policy", async () => {
+    const browser = await signedIn("ada", "org-a");
+    const { response } = await page(
+      "/app/projects",
+      browser.cookie(SESSION_COOKIE),
+    );
+    assertEquals(response.headers.get("cache-control"), "private, no-store");
+  });
+
+  it("marks a redirect, a not-found page and a data request private and no-store as well", async () => {
+    const browser = await signedIn("ada", "org-a");
+    const cookie = browser.cookie(SESSION_COOKIE)!;
+    const policy = "private, no-store";
+
+    const redirect = await page("/", cookie);
+    assertEquals(redirect.response.status, 302);
+    assertEquals(redirect.response.headers.get("cache-control"), policy);
+
+    const guard = await page("/app/projects");
+    assertEquals(guard.response.status, 302);
+    assertEquals(guard.response.headers.get("cache-control"), policy);
+
+    const missing = await page("/nope", cookie);
+    assertStringIncludes(missing.html, "Page not found");
+    assertEquals(missing.response.headers.get("cache-control"), policy);
+
+    const data = await fetch(`${appOrigin}/app/projects`, {
+      headers: {
+        cookie: `${SESSION_COOKIE}=${cookie}`,
+        "x-juniper-route-id": "/",
+      },
+    });
+    const body = await data.text();
+    assertEquals(data.status, 200);
+    assertEquals(data.headers.get("cache-control"), policy);
+    assertStringIncludes(body, "ada");
+    assertFalse(body.includes(cookie));
+  });
+
+  it("keeps the organization-switch and sign-in outcomes on the redirect into the workspace", async () => {
+    const browser = await signedIn("ada", "org-a");
+    const cookie = browser.cookie(SESSION_COOKIE)!;
+    for (
+      const outcome of ["organization-switch=unavailable", "sign-in=failed"]
+    ) {
+      const { response } = await page(`/?${outcome}`, cookie);
+      assertEquals(response.status, 302);
+      assertEquals(
+        response.headers.get("location"),
+        `/app/projects?${outcome}`,
+      );
+      const landed = await page(`/app/projects?${outcome}`, cookie);
+      assertSignedInShell(landed.html, "ada");
+      assertStringIncludes(landed.html, "That sign-in did not complete");
+    }
+  });
+
+  it("renders a path that looks like a file as a page, with the person's shell", async () => {
+    const browser = await signedIn("ada", "org-a");
+    const { response, html } = await page(
+      "/app/projects/x.y",
+      browser.cookie(SESSION_COOKIE),
+    );
+    assertEquals(response.status, 200);
+    assertSignedInShell(html, "ada");
+    assertEquals(response.headers.get("cache-control"), "private, no-store");
+  });
+
+  it("leaves static files, health checks, built assets and the API out of the page policy", async () => {
+    const browser = await signedIn("ada", "org-a");
+    const cookie = `${SESSION_COOKIE}=${browser.cookie(SESSION_COOKIE)}`;
+    for (
+      const path of [
+        "/favicon.svg",
+        "/healthz",
+        "/build/main.css",
+        "/api/organizations",
+      ]
+    ) {
+      const response = await fetch(`${appOrigin}${path}`, {
+        headers: { cookie },
+      });
+      await response.body?.cancel();
+      assert(
+        response.headers.get("cache-control") !== "private, no-store",
+        path,
+      );
+    }
+  });
+
+  it("decides what is a page from the decoded path, as routing does", async () => {
+    const browser = await signedIn("ada", "org-a");
+    const cookie = browser.cookie(SESSION_COOKIE)!;
+    const api = await page("/%61pi/organizations", cookie);
+    assertEquals(api.response.status, 403, "the request reached the API");
+    assert(api.response.headers.get("cache-control") !== "private, no-store");
+    const file = await fetch(`${appOrigin}/%66avicon.svg`, {
+      headers: { cookie: `${SESSION_COOKIE}=${cookie}` },
+    });
+    await file.body?.cancel();
+    assertEquals(file.status, 200);
+    assert(file.headers.get("cache-control") !== "private, no-store");
+  });
+
+  it("escapes a username that carries markup, in the shell and in the data the page hydrates from", async () => {
+    const browser = await signedIn("hostile");
+    const cookie = browser.cookie(SESSION_COOKIE)!;
+    for (const path of ["/app/projects", "/app/settings/members"]) {
+      const { html } = await page(path, cookie);
+      assertSignedInShell(html, escapedHtml(HOSTILE_USERNAME));
+      assertFalse(html.includes("<img"), "markup from the name is live");
+      assertStringIncludes(
+        html,
+        "\\u003c/script>\\u003cimg src=x onerror=alert(1)>",
+        "the hydration data carries the name with its angle brackets escaped",
+      );
+      assertEquals(
+        html.match(/<\/script>/g)?.length,
+        html.match(/<script/g)?.length,
+        "the name closed a script element early",
+      );
+    }
+  });
+
+  it("keeps every credential, and the session's copy of the entitlements, out of the HTML it renders for a signed-in person", async () => {
+    const known = new Set(introspected);
+    const browser = await signedIn("ada", "org-a");
+    const cookie = browser.cookie(SESSION_COOKIE)!;
+    const sessionTokens = [...introspected].filter((token) =>
+      !known.has(token)
+    );
+    assert(sessionTokens.length > 0, "the session's access token was read");
+
+    for (const path of ["/app/projects", "/app/settings/members"]) {
+      const { html } = await page(path, cookie);
+      assertSignedInShell(html, "ada");
+      assertFalse(html.includes(cookie), "the session cookie value");
+      for (const token of sessionTokens) {
+        assertFalse(html.includes(token), "the session's access token");
+      }
+      for (
+        const field of [
+          "accessToken",
+          "refreshToken",
+          "idToken",
+          "permissions",
+          "projects:archive",
+        ]
+      ) {
+        assertFalse(html.includes(field), field);
+      }
+    }
+  });
+
+  it("hands the page the organization the session acts in, by id and nothing more about it", async () => {
+    const browser = await signedIn("ada", "org-a");
+    const { html } = await page(
+      "/app/projects",
+      browser.cookie(SESSION_COOKIE),
+    );
+    assertStringIncludes(html, '"organizationId":"org-a"');
+    assertFalse(html.includes("organizationSlug"));
+    assertFalse(html.includes("Org A"), "the name comes from /api after load");
+  });
+
+  it("renders the session-ended page, not the signed-in shell, once the session's row is destroyed", async () => {
+    const browser = await signedIn("ada", "org-a");
+    const cookie = browser.cookie(SESSION_COOKIE)!;
+    assertSignedInShell((await page("/app/projects", cookie)).html, "ada");
+
+    await signOut(browser);
+
+    const { response, html } = await page("/app/projects", cookie);
+    assertEquals(response.status, 200);
+    assertSessionEnded(html);
+    assertSessionEnded((await page("/app/settings/members", cookie)).html);
+  });
+
+  it("renders the session-ended page for a cookie that names no session", async () => {
+    const { response, html } = await page("/app/projects", "not-a-session");
+    assertEquals(response.status, 200);
+    assertSessionEnded(html);
+  });
+
+  it("reads a session past its maximum age as signed out", async () => {
+    const browser = await signedIn("ada", "org-a");
+    const cookie = browser.cookie(SESSION_COOKIE)!;
+    assertSignedInShell((await page("/app/projects", cookie)).html, "ada");
+
+    const client = new Client({ connectionString: appEnv.DATABASE_URL });
+    await client.connect();
+    try {
+      await client.query(
+        "UPDATE sessions SET expires_at = now() - interval '1 minute' WHERE id = encode(sha256(convert_to($1, 'UTF8')), 'hex')",
+        [cookie],
+      );
+    } finally {
+      await client.end();
+    }
+
+    assertSessionEnded((await page("/app/projects", cookie)).html);
+  });
+
+  it("renders the landing page signed out for a visitor with no cookie, and sends a live session to the workspace", async () => {
+    const { html } = await page("/");
+    assertStringIncludes(html, "Plan and track projects with your team.");
+    assertFalse(html.includes('aria-label="Your account"'));
+
+    const browser = await signedIn("ada", "org-a");
+    const { response } = await page("/", browser.cookie(SESSION_COOKIE));
+    assertEquals(response.status, 302);
+    assertEquals(response.headers.get("location"), "/app/projects");
+  });
+
   it("answers the same cookie from a second app process on the same database", async () => {
     const browser = await signedIn("ada", "org-a");
     const cookie = browser.cookie(SESSION_COOKIE)!;
@@ -1407,7 +1864,7 @@ Deno.test("hides developer diagnostics when APP_ENV is unset", async () => {
   const { code, stdout, stderr } = await new Deno.Command(Deno.execPath(), {
     args: [
       "eval",
-      'Deno.env.delete("APP_ENV"); const { loader } = await import("./routes/main.ts"); console.log(JSON.stringify(loader({ request: new Request("http://127.0.0.1/") })));',
+      'Deno.env.delete("APP_ENV"); const { loader } = await import("./routes/main.ts"); const { RouterContextProvider } = await import("react-router"); console.log(JSON.stringify(loader({ request: new Request("http://127.0.0.1/"), context: new RouterContextProvider() })));',
     ],
     cwd: import.meta.dirname,
     env: {
@@ -1425,7 +1882,12 @@ Deno.test("hides developer diagnostics when APP_ENV is unset", async () => {
   }).output();
   assertEquals(code, 0, new TextDecoder().decode(stderr));
   assertEquals(JSON.parse(new TextDecoder().decode(stdout)), {
-    hasSession: false,
+    session: {
+      isAuthenticated: false,
+      user: null,
+      sessionExpiresIn: null,
+      logoutUrl: null,
+    },
     isDevelopment: false,
   });
 });

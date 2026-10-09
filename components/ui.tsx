@@ -89,7 +89,7 @@ export function Button(
       onClick={pending ? (event) => event.preventDefault() : onClick}
       className={cn(
         "inline-flex items-center justify-center gap-1.5 rounded-md font-medium",
-        "transition-opacity disabled:pointer-events-none disabled:opacity-50",
+        "transition-opacity motion-reduce:transition-none disabled:pointer-events-none disabled:opacity-50",
         "aria-disabled:not-focus-visible:opacity-50",
         FOCUS,
         BUTTON_VARIANTS[variant],
@@ -900,7 +900,8 @@ const ALERT_VARIANTS: Record<AlertVariant, string> = {
 
 /**
  * A message box. It is static: an outcome that should be read out as it
- * happens also goes through {@link useAnnounce}.
+ * happens also goes through {@link useAnnounce}. A link inside it is drawn in
+ * the alert's own ink, so put a filled, button-like link outside the alert.
  */
 export function Alert(
   { variant = "default", className, ...props }:
@@ -911,7 +912,7 @@ export function Alert(
     <div
       {...props}
       className={cn(
-        "rounded-md border px-3 py-2 text-sm",
+        "rounded-md border px-3 py-2 text-sm [&_a]:text-current",
         ALERT_VARIANTS[variant],
         className,
       )}

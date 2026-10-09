@@ -60,12 +60,19 @@ export const client = new Client({
           },
           children: [
             {
-              path: "members",
-              main: () => import("./routes/app/settings/members.tsx"),
-            },
-            {
               path: "organization",
               main: () => import("./routes/app/settings/organization.tsx"),
+            },
+            {
+              path: "members",
+              index: () => import("./routes/app/settings/members/index.tsx"),
+              children: [
+                {
+                  path: ":userId",
+                  main: () =>
+                    import("./routes/app/settings/members/[userId].tsx"),
+                },
+              ],
             },
           ],
         },

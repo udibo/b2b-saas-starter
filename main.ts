@@ -28,6 +28,11 @@ export const server = createServer(import.meta.url, client, {
         {
           path: "settings",
           index: await import("./routes/app/settings/index.ts"),
+          children: [
+            {
+              path: "members",
+            },
+          ],
         },
       ],
     },

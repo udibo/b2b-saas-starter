@@ -58,9 +58,7 @@ export default function Main(
     <AppContext.Provider value={loaderData}>
       <OAuth2Provider
         client={browserClient}
-        initialState={loaderData.hasSession
-          ? undefined
-          : { isAuthenticated: false, isLoading: false, user: null }}
+        initialState={loaderData.session}
       >
         <LiveRegion>
           <Layout>

@@ -5,7 +5,7 @@
       "dependencies": [
         "build"
       ],
-      "command": "DENO_SERVE_ADDRESS=tcp:127.0.0.1:0 deno run -P=demo --env-file=.env --env-file=.env.local demo.ts"
+      "command": "OTEL_DENO=false DENO_SERVE_ADDRESS=tcp:127.0.0.1:0 deno run -P=demo --env-file=.env --env-file=.env.local demo.ts"
     },
     "db:generate": {
       "description": "Generates a migration from db/schema.ts into db/migrations. Pass a short snake_case name: deno task db:generate add_invoices.",
@@ -51,7 +51,7 @@
   "imports": {
     "@/": "./",
     "@udibo/juniper": "jsr:@udibo/juniper@^0.17.4",
-    "@udibo/oauth2": "jsr:@udibo/oauth2@^0.12.2",
+    "@udibo/oauth2": "jsr:@udibo/oauth2@^0.14.0",
     "@udibo/esbuild-plugin-postcss": "jsr:@udibo/esbuild-plugin-postcss@^0.4.4",
     "@std/assert": "jsr:@std/assert@^1.0.19",
     "@std/async": "jsr:@std/async@^1.4.0",

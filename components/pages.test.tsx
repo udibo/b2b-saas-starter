@@ -29,14 +29,26 @@ import Projects from "@/routes/app/projects/index.tsx";
 import { ProjectDetailView } from "@/routes/app/projects/[projectId].tsx";
 import NewProject from "@/routes/app/projects/new.tsx";
 import Activity from "@/routes/app/activity.tsx";
-import Members from "@/routes/app/settings/members.tsx";
+import Members from "@/routes/app/settings/members/index.tsx";
+import {
+  type HeldRole,
+  MemberAccessView,
+  type RoleOption,
+} from "@/routes/app/settings/members/[userId].tsx";
 import OrganizationSettings from "@/routes/app/settings/organization.tsx";
 import NewOrganization from "@/routes/app/organizations/new.tsx";
 import Invitation, { InvitationOffers } from "@/routes/invitation.tsx";
+import type { SessionState } from "@udibo/oauth2/client";
 import { OAuth2Provider } from "@udibo/oauth2/react";
 import { browserClient } from "@/oauth2/browser-client.ts";
 
 configure({ asyncUtilTimeout: 10_000 });
+const SIGNED_IN: SessionState = {
+  isAuthenticated: true,
+  user: { sub: "ada" },
+  sessionExpiresIn: null,
+  logoutUrl: null,
+};
 const mounted: RenderResult[] = [];
 afterEach(() => {
   for (const result of mounted.splice(0)) {
@@ -122,6 +134,19 @@ const cases: {
     also: { "/api/organizations/acme/invitations": { invitations: [] } },
   },
   {
+    name: "App access",
+    page: <MemberAccessView userId="bob" />,
+    path: "/api/organizations/acme/members/bob/roles",
+    body: { roles: [] },
+    empty: "No roles yet",
+    also: {
+      "/api/organizations/acme/members": {
+        members: [{ userId: "bob", name: "Bob" }],
+      },
+      "/api/organizations/acme/member-roles": { roles: [] },
+    },
+  },
+  {
     name: "Invitations",
     page: <InvitationOffers offerId={null} continueTo={null} />,
     path: "/api/offers",
@@ -165,7 +190,9 @@ describe("workspace page states", () => {
   ) {
     it(`${entry.name} stays product-focused in development`, async () => {
       mount(
-        <AppContext.Provider value={{ hasSession: true, isDevelopment: true }}>
+        <AppContext.Provider
+          value={{ session: SIGNED_IN, isDevelopment: true }}
+        >
           <OAuth2Provider
             client={browserClient}
             initialState={{
@@ -234,7 +261,7 @@ describe("workspace page states", () => {
 
   it("explains that activity needs a webhook connection before team updates can appear", async () => {
     mount(
-      <AppContext.Provider value={{ hasSession: true, isDevelopment: true }}>
+      <AppContext.Provider value={{ session: SIGNED_IN, isDevelopment: true }}>
         <Activity />
       </AppContext.Provider>,
       () =>
@@ -761,7 +788,7 @@ describe("workspace writes", () => {
       send: () => Promise.resolve({ status: 502, body: null }),
     };
     const result = render(
-      <AppContext.Provider value={{ hasSession: true, isDevelopment: false }}>
+      <AppContext.Provider value={{ session: SIGNED_IN, isDevelopment: false }}>
         <OAuth2Provider
           client={browserClient}
           initialState={{
@@ -1415,5 +1442,550 @@ describe("project creation", () => {
       "Launch",
     );
     assertFalse(screen.queryByText("Opened"));
+  });
+});
+
+describe("app access", () => {
+  const MEMBER = "/api/organizations/acme/members/bob";
+  const lead: HeldRole = { id: "role-lead", builtInRole: null, name: "Lead" };
+  const vocabulary: RoleOption[] = [
+    { slug: "owner", name: "Owner" },
+    { slug: "admin", name: "Admin" },
+    { slug: "member", name: "Member" },
+    { id: "role-lead", slug: "lead", name: "Lead" },
+    { id: "role-reviewer", slug: "reviewer", name: "Reviewer" },
+  ];
+
+  function accessClient(
+    state: { held: HeldRole[]; options?: RoleOption[] },
+    onWrite: (path: string, init: RequestInit) => Promise<ApiAnswer>,
+    requested: string[] = [],
+  ): ApiClient["callApi"] {
+    return (path, init) => {
+      if (init?.method) return onWrite(path, init);
+      requested.push(path);
+      return Promise.resolve(accessAnswer(path, state));
+    };
+  }
+
+  function accessAnswer(
+    path: string,
+    state: { held: HeldRole[]; options?: RoleOption[] },
+  ): ApiAnswer {
+    if (path === "/api/organizations/acme/members") {
+      return {
+        status: 200,
+        body: { members: [{ userId: "bob", name: "Bob", role: "member" }] },
+      };
+    }
+    if (path === "/api/organizations/acme/member-roles") {
+      return { status: 200, body: { roles: state.options ?? vocabulary } };
+    }
+    assertEquals(path, `${MEMBER}/roles`);
+    return { status: 200, body: { roles: state.held } };
+  }
+
+  function liveRegionText(): string {
+    return screen.getByRole("status").textContent ?? "";
+  }
+
+  it("grants a role once on repeated activation, announces it, lists it, and moves focus to the list heading", async () => {
+    const sent = Promise.withResolvers<ApiAnswer>();
+    const writes: { path: string; method?: string; body: unknown }[] = [];
+    const state = { held: [lead] };
+    mount(
+      <MemberAccessView userId="bob" />,
+      accessClient(state, (path, init) => {
+        writes.push({
+          path,
+          method: init.method,
+          body: JSON.parse(String(init.body)),
+        });
+        return sent.promise;
+      }),
+    );
+    try {
+      const select = await screen.findByRole("combobox", { name: "Role" });
+      assertEquals(
+        [...(select as HTMLSelectElement).options].map((option) =>
+          option.textContent
+        ),
+        ["Reviewer"],
+        "only an application role the member does not already hold is offered; a built-in tier is never one",
+      );
+      const grant = screen.getByRole("button", { name: "Grant role" });
+      fireEvent.click(grant);
+      fireEvent.click(grant);
+      assertEquals(writes, [{
+        path: `${MEMBER}/roles`,
+        method: "POST",
+        body: { roleId: "role-reviewer" },
+      }]);
+      await act(async () => {
+        state.held = [lead, {
+          id: "role-reviewer",
+          builtInRole: null,
+          name: "Reviewer",
+        }];
+        sent.resolve({ status: 201, body: { assignment: {} } });
+        await sent.promise;
+      });
+      await screen.findByRole("cell", { name: "Reviewer" });
+      assertStringIncludes(liveRegionText(), "Granted Reviewer to Bob.");
+      await waitFor(() =>
+        assert(
+          document.activeElement ===
+            screen.getByRole("heading", { name: "Roles", level: 2 }),
+        )
+      );
+      assertStringIncludes(
+        screen.getByRole("form", { name: "Grant a role" }).textContent ?? "",
+        "Bob already holds every role you can grant.",
+      );
+    } finally {
+      sent.resolve({ status: 502, body: null });
+    }
+  });
+
+  it("revokes a role only after confirmation, once, and moves focus to the list heading after the row disappears", async () => {
+    const sent = Promise.withResolvers<ApiAnswer>();
+    const deleted: string[] = [];
+    const state = { held: [lead] };
+    mount(
+      <MemberAccessView userId="bob" />,
+      accessClient(state, (path, init) => {
+        assertEquals(init.method, "DELETE");
+        deleted.push(path);
+        return sent.promise;
+      }),
+    );
+    try {
+      const user = userEvent.setup();
+      await user.click(
+        await screen.findByRole("button", { name: "Revoke Lead from Bob" }),
+      );
+      assertEquals(deleted, [], "nothing is revoked before confirmation");
+      const confirm = within(
+        screen.getByRole("dialog", { name: "Revoke Lead from Bob?" }),
+      ).getByRole("button", { name: "Revoke role" });
+      fireEvent.click(confirm);
+      fireEvent.click(confirm);
+      assertEquals(deleted, [`${MEMBER}/roles/role-lead`]);
+      await act(async () => {
+        state.held = [];
+        sent.resolve({ status: 204, body: null });
+        await sent.promise;
+      });
+      await screen.findByRole("heading", { name: "No roles yet" });
+      assertStringIncludes(liveRegionText(), "Revoked Lead from Bob.");
+      await waitFor(() =>
+        assert(
+          document.activeElement ===
+            screen.getByRole("heading", { name: "Roles", level: 2 }),
+        )
+      );
+      assertFalse(
+        screen.queryByRole("button", { name: "Revoke Lead from Bob" }),
+      );
+    } finally {
+      sent.resolve({ status: 502, body: null });
+    }
+  });
+
+  it("revokes a built-in role a member holds by its slug, since it has no id", async () => {
+    const deleted: string[] = [];
+    mount(
+      <MemberAccessView userId="bob" />,
+      accessClient(
+        { held: [{ id: null, builtInRole: "admin", name: "Admin" }] },
+        (path) => {
+          deleted.push(path);
+          return Promise.resolve({ status: 204, body: null });
+        },
+      ),
+    );
+    const user = userEvent.setup();
+    await user.click(
+      await screen.findByRole("button", { name: "Revoke Admin from Bob" }),
+    );
+    await user.click(
+      within(screen.getByRole("dialog", { name: "Revoke Admin from Bob?" }))
+        .getByRole("button", { name: "Revoke role" }),
+    );
+    assertEquals(deleted, [`${MEMBER}/roles/admin`]);
+  });
+
+  it("words a refused grant or revoke in product words, never the relay's own sentence", async () => {
+    let answer: ApiAnswer = {
+      status: 404,
+      body: {
+        error: "refused_by_tenant",
+        detail: "organization role not found",
+      },
+    };
+    mount(
+      <MemberAccessView userId="bob" />,
+      accessClient({ held: [lead] }, () => Promise.resolve(answer)),
+    );
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Grant role" }));
+    await screen.findAllByText(
+      "Bob is no longer a member here, or Reviewer is no longer available.",
+    );
+    answer = {
+      status: 502,
+      body: {
+        error: "bad_gateway",
+        detail: "POST /api/organizations/acme/members/bob/roles answered 503",
+      },
+    };
+    await user.click(await screen.findByRole("button", { name: "Grant role" }));
+    await screen.findAllByText("Could not grant Reviewer. Please try again.");
+    answer = { status: 403, body: { error: "refused_by_tenant" } };
+    await user.click(
+      await screen.findByRole("button", { name: "Revoke Lead from Bob" }),
+    );
+    await user.click(
+      within(screen.getByRole("dialog", { name: "Revoke Lead from Bob?" }))
+        .getByRole("button", { name: "Revoke role" }),
+    );
+    await screen.findAllByText("You cannot revoke Lead. Ask an owner.");
+    assertFalse(screen.queryByText(/not found|answered|\/api\//));
+  });
+
+  it("shows a plain member that they cannot manage app access, and asks for nothing", () => {
+    const requested: string[] = [];
+    const state = workspace();
+    state.active = { ...active, roles: ["member"] };
+    mount(
+      <MemberAccessView userId="bob" />,
+      accessClient({ held: [] }, () => {
+        throw new Error("a plain member has no control to write with");
+      }, requested),
+      state,
+    );
+    assert(
+      screen.getByRole("heading", {
+        name: "You cannot manage app access in Acme",
+      }),
+    );
+    assertEquals(
+      screen.getByRole("link", { name: "Back to members" }).getAttribute(
+        "href",
+      ),
+      "/app/settings/members",
+    );
+    assertFalse(screen.queryByRole("button", { name: "Grant role" }));
+    assertEquals(requested, []);
+  });
+
+  it("explains a person who is no longer a member instead of offering roles", async () => {
+    mount(
+      <MemberAccessView userId="bob" />,
+      (path) =>
+        Promise.resolve(
+          path.endsWith("/members/bob/roles")
+            ? { status: 404, body: { error: "refused_by_tenant" } }
+            : { status: 200, body: { members: [], roles: vocabulary } },
+        ),
+    );
+    await screen.findByRole("heading", { name: "Member not found" });
+    assertFalse(screen.queryByRole("button", { name: "Grant role" }));
+    assertFalse(screen.queryByRole("button", { name: "Retry" }));
+  });
+
+  it("says when no role is available to grant at all", async () => {
+    mount(
+      <MemberAccessView userId="bob" />,
+      accessClient(
+        { held: [], options: vocabulary.filter((role) => !role.id) },
+        () => Promise.reject(new Error("no write")),
+      ),
+    );
+    await screen.findAllByText("No roles are available to grant yet.");
+    assertFalse(screen.queryByRole("button", { name: "Grant role" }));
+  });
+
+  function h1Focused(title: string): void {
+    assert(
+      document.activeElement ===
+        screen.getByRole("heading", { name: title, level: 1 }),
+      `focus is on the ${title} heading`,
+    );
+  }
+
+  it("moves focus to the page heading once the screen first settles, then to the Roles heading after an outcome", async () => {
+    const state = { held: [lead] };
+    mount(
+      <MemberAccessView userId="bob" />,
+      accessClient(state, () => {
+        state.held = [];
+        return Promise.resolve({ status: 204, body: null });
+      }),
+    );
+    await screen.findByRole("button", { name: "Grant role" });
+    await waitFor(() => h1Focused("App access for Bob"));
+    const user = userEvent.setup();
+    await user.click(
+      screen.getByRole("button", { name: "Revoke Lead from Bob" }),
+    );
+    await user.click(
+      within(screen.getByRole("dialog", { name: "Revoke Lead from Bob?" }))
+        .getByRole("button", { name: "Revoke role" }),
+    );
+    await screen.findByRole("heading", { name: "No roles yet" });
+    await waitFor(() =>
+      assert(
+        document.activeElement ===
+          screen.getByRole("heading", { name: "Roles", level: 2 }),
+      )
+    );
+  });
+
+  it("moves focus to the page heading when the screen settles on a missing member, a failed load, or a refusal", async () => {
+    const gone = mount(
+      <MemberAccessView userId="bob" />,
+      (path) =>
+        Promise.resolve(
+          path.endsWith("/members/bob/roles")
+            ? { status: 404, body: { error: "refused_by_tenant" } }
+            : { status: 200, body: { members: [], roles: vocabulary } },
+        ),
+    );
+    await screen.findByRole("heading", { name: "Member not found" });
+    await waitFor(() => h1Focused("App access"));
+    gone.unmount();
+
+    mount(
+      <MemberAccessView userId="bob" />,
+      (path) =>
+        Promise.resolve(
+          path.endsWith("/member-roles")
+            ? { status: 502, body: null }
+            : accessAnswer(path, { held: [lead] }),
+        ),
+    );
+    await screen.findByRole("button", { name: "Retry" });
+    await waitFor(() => h1Focused("App access for Bob"));
+  });
+
+  it("moves focus to the page heading for a plain member, who sends no request", async () => {
+    const state = workspace();
+    state.active = { ...active, roles: ["member"] };
+    mount(
+      <MemberAccessView userId="bob" />,
+      () => Promise.reject(new Error("no request")),
+      state,
+    );
+    await waitFor(() => h1Focused("App access"));
+  });
+
+  it("returns focus to the Roles heading when a retry succeeds", async () => {
+    let failing = true;
+    mount(
+      <MemberAccessView userId="bob" />,
+      (path) =>
+        Promise.resolve(
+          failing && path === `${MEMBER}/roles`
+            ? { status: 502, body: null }
+            : accessAnswer(path, { held: [lead] }),
+        ),
+    );
+    const retry = await screen.findByRole("button", { name: "Retry" });
+    failing = false;
+    await userEvent.setup().click(retry);
+    await screen.findByRole("button", { name: "Grant role" });
+    await waitFor(() =>
+      assert(
+        document.activeElement ===
+          screen.getByRole("heading", { name: "Roles", level: 2 }),
+      )
+    );
+  });
+
+  it("keeps the heading outline whole: Member not found is an h2 outside the Roles section, and No roles yet is an h3 inside it", async () => {
+    const gone = mount(
+      <MemberAccessView userId="bob" />,
+      (path) =>
+        Promise.resolve(
+          path.endsWith("/members/bob/roles")
+            ? { status: 404, body: { error: "refused_by_tenant" } }
+            : { status: 200, body: { members: [], roles: vocabulary } },
+        ),
+    );
+    await screen.findByRole("heading", { name: "Member not found", level: 2 });
+    assertFalse(screen.queryByRole("region", { name: "Roles" }));
+    assertFalse(screen.queryByRole("heading", { name: "Roles" }));
+    gone.unmount();
+
+    mount(
+      <MemberAccessView userId="bob" />,
+      accessClient({ held: [] }, () => Promise.reject(new Error("no write"))),
+    );
+    await screen.findByRole("heading", { name: "No roles yet", level: 3 });
+    assert(screen.getByRole("region", { name: "Roles" }));
+  });
+
+  it("explains a member the held-roles answer calls unknown, though the roster still lists them", async () => {
+    mount(
+      <MemberAccessView userId="bob" />,
+      (path) =>
+        Promise.resolve(
+          path === "/api/organizations/acme/members"
+            ? {
+              status: 200,
+              body: {
+                members: [{ userId: "bob", name: "Bob", role: "member" }],
+              },
+            }
+            : { status: 404, body: { error: "refused_by_tenant" } },
+        ),
+    );
+    await screen.findByRole("heading", { name: "Member not found" });
+    assertFalse(screen.queryByRole("button", { name: "Grant role" }));
+    assertFalse(screen.queryByRole("button", { name: "Retry" }));
+  });
+
+  it("promises a later re-grant only for a role the grant picker offers", async () => {
+    const organizationRole: HeldRole = {
+      id: "role-auditor",
+      builtInRole: null,
+      name: "Auditor",
+    };
+    const builtIn: HeldRole = { id: null, builtInRole: "admin", name: "Admin" };
+    mount(
+      <MemberAccessView userId="bob" />,
+      accessClient(
+        { held: [lead, organizationRole, builtIn] },
+        () => Promise.reject(new Error("no write")),
+      ),
+    );
+    const user = userEvent.setup();
+    const sentence = "You can grant it again later.";
+    async function askToRevoke(role: string): Promise<string> {
+      await user.click(
+        await screen.findByRole("button", { name: `Revoke ${role} from Bob` }),
+      );
+      const dialog = screen.getByRole("dialog", {
+        name: `Revoke ${role} from Bob?`,
+      });
+      const description = dialog.textContent ?? "";
+      await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+      return description;
+    }
+    assertStringIncludes(await askToRevoke("Lead"), sentence);
+    assertFalse((await askToRevoke("Auditor")).includes(sentence));
+    assertFalse((await askToRevoke("Admin")).includes(sentence));
+  });
+
+  it("words a refusal as a danger notice and a success as a plain one", async () => {
+    let answer: ApiAnswer = { status: 403, body: { error: "refused" } };
+    mount(
+      <MemberAccessView userId="bob" />,
+      accessClient({ held: [lead] }, () => Promise.resolve(answer)),
+    );
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Grant role" }));
+    await screen.findAllByText("You cannot grant Reviewer. Ask an owner.");
+    assert(document.querySelector("section .text-danger-ink"));
+    answer = { status: 201, body: { assignment: {} } };
+    await user.click(await screen.findByRole("button", { name: "Grant role" }));
+    await screen.findAllByText("Granted Reviewer to Bob.");
+    assertFalse(document.querySelector("section .text-danger-ink"));
+  });
+
+  it("words a grant as a plain notice even when the reload then finds the member gone", async () => {
+    let gone = false;
+    mount(
+      <MemberAccessView userId="bob" />,
+      (path, init) => {
+        if (init?.method) {
+          gone = true;
+          return Promise.resolve({ status: 201, body: { assignment: {} } });
+        }
+        return Promise.resolve(
+          gone && path === `${MEMBER}/roles`
+            ? { status: 404, body: { error: "refused_by_tenant" } }
+            : accessAnswer(path, { held: [lead] }),
+        );
+      },
+    );
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Grant role" }));
+    await screen.findByRole("heading", { name: "Member not found" });
+    assert(screen.getAllByText("Granted Reviewer to Bob.").length > 0);
+    assertFalse(document.querySelector(".text-danger-ink"));
+  });
+
+  it("reloads the grantable roles as well as the held ones when a grant finds the role gone", async () => {
+    const requested: string[] = [];
+    mount(
+      <MemberAccessView userId="bob" />,
+      accessClient(
+        { held: [lead] },
+        () => Promise.resolve({ status: 404, body: null }),
+        requested,
+      ),
+    );
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Grant role" }));
+    await waitFor(() =>
+      assertEquals(
+        requested.filter((path) => path.endsWith("/member-roles")).length,
+        2,
+      )
+    );
+    assertEquals(
+      requested.filter((path) => path === `${MEMBER}/roles`).length,
+      2,
+    );
+  });
+
+  it("links each person's app access from the roster for a manager, and for nobody else", async () => {
+    const roster = {
+      members: [
+        {
+          id: "grant-bob",
+          userId: "bob",
+          role: "member",
+          name: "Bob",
+          email: null,
+          acceptedAt: "2026-09-01T00:00:00.000Z",
+        },
+        {
+          id: "grant-ada",
+          userId: "ada",
+          role: "owner",
+          name: "Ada",
+          email: null,
+          acceptedAt: "2026-09-01T00:00:00.000Z",
+        },
+      ],
+      invitations: [],
+    };
+    const answer = () => Promise.resolve({ status: 200, body: roster });
+    const manager = mount(<Members />, answer);
+    await screen.findByText("Bob");
+    assertEquals(
+      screen.getByRole("link", { name: "App access for Bob" }).getAttribute(
+        "href",
+      ),
+      "/app/settings/members/bob",
+    );
+    assert(
+      screen.getByRole("link", { name: "App access for Bob" }).classList
+        .contains("whitespace-nowrap"),
+      "the two-word link stays on one line beside the Remove button at 320px",
+    );
+    assert(
+      screen.getByRole("link", { name: "App access for Ada" }),
+      "a manager may change their own app access, which is how the README's first grant is made",
+    );
+    manager.unmount();
+    const state = workspace();
+    state.active = { ...active, roles: ["member"] };
+    mount(<Members />, answer, state);
+    await screen.findByText("Bob");
+    assertFalse(screen.queryByRole("link", { name: /^App access for / }));
   });
 });

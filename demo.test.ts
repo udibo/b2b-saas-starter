@@ -1,5 +1,11 @@
 /** Exercises the runnable demo as a fork, including sign-in and database isolation. */
-import { assert, assertEquals, assertStringIncludes } from "@std/assert";
+import {
+  assert,
+  assertEquals,
+  assertFalse,
+  assertMatch,
+  assertStringIncludes,
+} from "@std/assert";
 import { deadline } from "@std/async";
 import { afterAll, beforeAll, describe, it } from "@std/testing/bdd";
 import { Client } from "pg";
@@ -42,6 +48,14 @@ class Browser {
     throw new Error("sign-in exceeded ten redirects");
   }
 
+  async page(
+    origin: string,
+    path: string,
+  ): Promise<{ response: Response; html: string }> {
+    const response = await this.fetch(`${origin}${path}`);
+    return { response, html: await response.text() };
+  }
+
   async api(origin: string, path: string, method = "GET", body?: unknown) {
     const response = await this.fetch(`${origin}/api${path}`, {
       method,
@@ -50,7 +64,8 @@ class Browser {
         : { "x-csrf": "1", origin, "content-type": "application/json" },
       body: body === undefined ? undefined : JSON.stringify(body),
     });
-    return { status: response.status, body: await response.json() };
+    const text = await response.text();
+    return { status: response.status, body: text ? JSON.parse(text) : null };
   }
 }
 
@@ -165,6 +180,17 @@ describe("the B2B demo", () => {
       }
       const browser = new Browser();
       await browser.signIn(origin);
+      const workspace = await browser.page(origin, "/app/projects");
+      assertStringIncludes(workspace.html, 'aria-label="Your account"');
+      assertStringIncludes(
+        workspace.html,
+        '<span class="min-w-0 truncate">ada</span>',
+      );
+      assertStringIncludes(workspace.html, '"organizationId":"demo-acme"');
+      assertEquals(
+        workspace.response.headers.get("cache-control"),
+        "private, no-store",
+      );
       const projects = await browser.api(origin, "/projects");
       assertEquals(projects.status, 200);
       assertEquals(projects.body.organizationId, "demo-acme");
@@ -183,6 +209,8 @@ describe("the B2B demo", () => {
         200,
       );
       await browser.signIn(origin, "initech");
+      const switched = await browser.page(origin, "/app/projects");
+      assertStringIncludes(switched.html, '"organizationId":"demo-initech"');
       const initech = await browser.api(origin, "/projects");
       assertEquals(initech.body.organizationId, "demo-initech");
       assertEquals(initech.body.canCreate, false);
@@ -239,6 +267,59 @@ describe("the B2B demo", () => {
         await db.end();
       }
     }
+  });
+
+  it("answers the App access screen as ada, whose Acme powers come from the Project lead role", async () => {
+    await withDemo(configured.href, ["ada"], async (origin) => {
+      const browser = new Browser();
+      await browser.signIn(origin);
+      const acme = "/organizations/demo-acme";
+      const options = await browser.api(origin, `${acme}/member-roles`);
+      assertEquals(options.status, 200);
+      const lead = (options.body.roles as { id?: string; slug: string }[])
+        .find((role) => role.slug === "project-lead");
+      assert(lead?.id, "the screen offers the role by the id it grants");
+      const held = async (userId: string) => {
+        const answer = await browser.api(
+          origin,
+          `${acme}/members/${userId}/roles`,
+        );
+        assertEquals(answer.status, 200);
+        return (answer.body.roles as { name: string }[]).map((role) =>
+          role.name
+        );
+      };
+      assertEquals(await held("ada"), ["Project lead"]);
+      assertEquals(await held("alan"), []);
+      assertEquals(
+        (await browser.api(origin, `${acme}/members/alan/roles`, "POST", {
+          roleId: lead.id,
+        })).status,
+        201,
+      );
+      assertEquals(await held("alan"), ["Project lead"]);
+      assertEquals(
+        (await browser.api(
+          origin,
+          `${acme}/members/ada/roles/${lead.id}`,
+          "DELETE",
+        )).status,
+        204,
+      );
+      assertEquals(
+        (await browser.api(
+          origin,
+          "/projects/demo-acme-roadmap/archive",
+          "POST",
+        )).status,
+        403,
+        "revoking the role takes archive in Acme away on the next request",
+      );
+      assertEquals(
+        (await browser.api(origin, "/projects")).body.canCreate,
+        false,
+      );
+    });
   });
 
   it("seeds the sample projects once, in the organizations the demo registers", async () => {
@@ -309,35 +390,73 @@ describe("the B2B demo", () => {
   }
 });
 
-Deno.test("rejects unsafe demo database names and unknown personas before connecting", async () => {
-  for (const name of ["", "a".repeat(59), "界".repeat(20)]) {
-    const result = await new Deno.Command(Deno.execPath(), {
-      args: ["run", "-P=demo", "demo.ts", "--reset"],
-      cwd: import.meta.dirname,
-      env: {
-        DATABASE_URL: `postgres://nobody@127.0.0.1:9/${
-          encodeURIComponent(name)
-        }`,
-      },
-      stdout: "null",
-      stderr: "piped",
-    }).output();
-    assertEquals(result.code, 1);
-    assertStringIncludes(
-      new TextDecoder().decode(result.stderr),
-      "1 to 58 UTF-8 bytes",
-    );
-  }
-  const result = await new Deno.Command(Deno.execPath(), {
-    args: ["run", "-P=demo", "demo.ts", "unknown", "--reset"],
+const REFUSAL_DEADLINE_MS = 30_000;
+
+async function runDemoToExit(
+  args: string[],
+  databaseUrl: string,
+): Promise<{ code: number; stderr: string }> {
+  const signal = AbortSignal.timeout(REFUSAL_DEADLINE_MS);
+  const { code, stderr } = await new Deno.Command(Deno.execPath(), {
+    args: ["run", "-P=demo", "demo.ts", ...args],
     cwd: import.meta.dirname,
-    env: { DATABASE_URL: "postgres://nobody@127.0.0.1:9/demo" },
+    env: { DATABASE_URL: databaseUrl, OTEL_DENO: "false" },
+    stdin: "null",
     stdout: "null",
     stderr: "piped",
+    signal,
   }).output();
-  assertEquals(result.code, 1);
-  assertStringIncludes(
-    new TextDecoder().decode(result.stderr),
-    "Usage: deno task demo",
+  assertFalse(
+    signal.aborted,
+    `demo.ts ${args.join(" ")} did not exit within ${REFUSAL_DEADLINE_MS} ms`,
   );
+  return { code, stderr: new TextDecoder().decode(stderr) };
+}
+
+Deno.test("rejects unsafe demo database names and unknown personas before connecting", async () => {
+  for (const name of ["", "a".repeat(59), "界".repeat(20)]) {
+    const result = await runDemoToExit(
+      ["--reset"],
+      `postgres://nobody@127.0.0.1:9/${encodeURIComponent(name)}`,
+    );
+    assertEquals(result.code, 1);
+    assertStringIncludes(result.stderr, "1 to 58 UTF-8 bytes");
+  }
+  const result = await runDemoToExit(
+    ["unknown", "--reset"],
+    "postgres://nobody@127.0.0.1:9/demo",
+  );
+  assertEquals(result.code, 1);
+  assertStringIncludes(result.stderr, "Usage: deno task demo");
+});
+
+Deno.test("exits nonzero without hanging when Postgres accepts the connection and never answers", async () => {
+  const listener = Deno.listen({ hostname: "127.0.0.1", port: 0 });
+  const held: Deno.Conn[] = [];
+  const accepting = (async () => {
+    try {
+      for await (const connection of listener) held.push(connection);
+    } catch (error) {
+      if (!(error instanceof Deno.errors.BadResource)) throw error;
+    }
+  })();
+  try {
+    const result = await runDemoToExit(
+      ["--reset"],
+      `postgres://nobody@127.0.0.1:${listener.addr.port}/demo`,
+    );
+    assertEquals(result.code, 1);
+    assertStringIncludes(result.stderr, "Cannot reach Postgres at");
+  } finally {
+    listener.close();
+    await accepting;
+    for (const connection of held) connection.close();
+  }
+});
+
+Deno.test("the demo task runs without telemetry export, whose flush at exit can hold the process open", async () => {
+  const { tasks } = JSON.parse(
+    await Deno.readTextFile(new URL("./deno.json", import.meta.url)),
+  );
+  assertMatch(tasks.demo.command, /^OTEL_DENO=false /);
 });
