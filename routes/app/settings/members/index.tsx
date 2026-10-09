@@ -11,6 +11,7 @@ import {
   EmptyState,
   Field,
   Input,
+  Link,
   PageHeader,
   Select,
   Skeleton,
@@ -355,23 +356,34 @@ export default function Members() {
                       {canManage
                         ? (
                           <TableCell>
-                            {person.userId !== userId &&
-                                (!person.roles.includes("owner") || isOwner)
-                              ? (
-                                <Button
-                                  type="button"
-                                  size="sm"
-                                  variant="outline"
-                                  aria-label={`Remove ${person.name}`}
-                                  onClick={() => {
-                                    setNotice(null);
-                                    setRemoving(person);
-                                  }}
-                                >
-                                  Remove
-                                </Button>
-                              )
-                              : null}
+                            <div className="flex flex-wrap items-center gap-3">
+                              <Link
+                                href={`/app/settings/members/${
+                                  encodeURIComponent(person.userId)
+                                }`}
+                                aria-label={`App access for ${person.name}`}
+                                className="whitespace-nowrap"
+                              >
+                                App access
+                              </Link>
+                              {person.userId !== userId &&
+                                  (!person.roles.includes("owner") || isOwner)
+                                ? (
+                                  <Button
+                                    type="button"
+                                    size="sm"
+                                    variant="outline"
+                                    aria-label={`Remove ${person.name}`}
+                                    onClick={() => {
+                                      setNotice(null);
+                                      setRemoving(person);
+                                    }}
+                                  >
+                                    Remove
+                                  </Button>
+                                )
+                                : null}
+                            </div>
                           </TableCell>
                         )
                         : null}

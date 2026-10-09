@@ -625,6 +625,31 @@ describe("Alert", () => {
 });
 
 describe("tone text", () => {
+  it("draws a link inside any alert in the alert's own ink, the pairing the contrast check measures", () => {
+    mount(
+      <MemoryRouter>
+        <Alert>
+          Saved. <Link href="/a">Open it</Link>
+        </Alert>
+        <Alert variant="ok">
+          Sent. <Link href="/b">View it</Link>
+        </Alert>
+        <Alert variant="danger">
+          Refused. <Link href="/c">Try again</Link>
+        </Alert>
+      </MemoryRouter>,
+    );
+
+    for (const name of ["Open it", "View it", "Try again"]) {
+      const alert = screen.getByRole("link", { name }).parentElement;
+      assert(alert, `${name} sits in an alert`);
+      assert(
+        alert.classList.contains("[&_a]:text-current"),
+        `the alert around ${name} must hand its ink to the link`,
+      );
+    }
+  });
+
   it("draws badge and alert text in the tone's ink token, the pairing the contrast check measures", () => {
     mount(
       <>
@@ -648,6 +673,41 @@ describe("tone text", () => {
         `${text} must use ${token}`,
       );
     }
+  });
+});
+
+describe("reduced motion", () => {
+  it("stops the transitions of buttons, switches, links and tabs when the reader prefers reduced motion", () => {
+    mount(
+      <MemoryRouter initialEntries={["/settings"]}>
+        <Button>Save</Button>
+        <Switch label="Weekly summary" />
+        <Link href="/help">Help</Link>
+        <Tabs
+          label="Settings"
+          items={[
+            { href: "/settings", label: "Organization" },
+            { href: "/settings/members", label: "Members" },
+          ]}
+        />
+      </MemoryRouter>,
+    );
+
+    const moving = [...document.body.querySelectorAll("[class]")].filter((
+      element,
+    ) =>
+      [...element.classList].some((name) =>
+        /(?:^|:)transition(?:-|$)/.test(name) &&
+        !name.startsWith("motion-")
+      )
+    );
+    assert(moving.length >= 3, "the button, track and thumb transition");
+    const unstoppable = moving
+      .filter((element) =>
+        !element.classList.contains("motion-reduce:transition-none")
+      )
+      .map((element) => element.outerHTML.slice(0, 80));
+    assertEquals(unstoppable, []);
   });
 });
 
@@ -835,6 +895,15 @@ function palette(tokens: Map<string, string>): (name: string) => Rgb {
   };
 }
 
+function defaultAlertTint(): number {
+  mount(<Alert>Tinted</Alert>);
+  const alpha = screen.getByText("Tinted").className.match(
+    /(?:^|\s)bg-border\/(\d+)(?=\s|$)/,
+  )?.[1];
+  assert(alpha, "the default alert must paint a bg-border/<alpha> tint");
+  return Number(alpha) / 100;
+}
+
 describe("main.css contrast (WCAG 2.2 AA)", () => {
   it("gives the system dark theme exactly the tokens of the .dark override", () => {
     assertEquals(
@@ -853,11 +922,17 @@ describe("main.css contrast (WCAG 2.2 AA)", () => {
         ["accent-ink on accent", color("accent-ink"), color("accent")],
         ["accent-ink on danger", color("accent-ink"), color("danger")],
       ];
+      const alertTint = defaultAlertTint();
       for (const background of backgrounds) {
         const under = color(background);
         for (const ink of ["ink", "ink-muted", "accent", "danger-ink"]) {
           pairs.push([`${ink} on ${background}`, color(ink), under]);
         }
+        pairs.push([
+          `ink on the default alert over ${background}`,
+          color("ink"),
+          tint(color("border"), alertTint, under),
+        ]);
         for (const tone of ["ok", "danger"]) {
           for (const alpha of [0.15, 0.1]) {
             pairs.push([

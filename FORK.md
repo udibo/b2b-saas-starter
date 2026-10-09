@@ -2,14 +2,25 @@
 
 ## Get a copy
 
-This repository is private during beta. If you have access, clone it to start
-your project:
+This repository is private during beta. If you have access, clone it:
 
 ```bash
 git clone https://github.com/udibo/b2b-saas-starter.git my-app
 ```
 
-Then, inside `my-app`, install and check it:
+Its `deno.json` already carries the two settings Deno accepts only at a
+repository root. Keep them:
+
+```json
+"minimumDependencyAge": { "age": "P3D", "exclude": ["jsr:@udibo/*"] },
+"nodeModulesDir": "auto"
+```
+
+The first refuses a third-party release in its first three days, which is when a
+compromised one is most often caught; the second gives the build the local
+`node_modules` its Tailwind toolchain loads a native addon from.
+
+Then, inside `my-app`, install it, check it and build it:
 
 ```bash
 deno install
@@ -23,12 +34,8 @@ deno task check
 deno task build
 ```
 
-`deno.json` already carries the two settings a repository root needs.
-`minimumDependencyAge` refuses a third-party release in its first three days,
-which is when a compromised one is most often caught, while taking `@udibo/*`
-releases the day they ship; the second gives the build the local `node_modules`
-its Tailwind toolchain loads a native addon from. This repository's CI runs the
-same install, check, build and `deno task test` on every change.
+The repository's GitHub Actions workflow runs these three steps and the tests on
+every push to `main`, so they are what a copy can do.
 
 Try `deno task demo`, then follow the [README](README.md) to connect your
 tenant.
@@ -68,9 +75,10 @@ your application independently of the optional demo launcher.
 
 ## Rename
 
-- **The service name.** `OTEL_SERVICE_NAME` in `.env` is
-  `udibo-b2b-saas-starter`; the image tag in the README's `docker build` is
-  `b2b-saas`.
+- **The service name.** `OTEL_SERVICE_NAME` is `udibo-b2b-saas-starter` in
+  `.env` and `b2b-saas` in the `Dockerfile`; the `dev` and `build` tasks in
+  `deno.json` export their own (`dev`, `build`), which win over `.env`. The
+  image tag in the README's `docker build` is `b2b-saas`.
 - **The local database.** `POSTGRES_DB` in `compose.yaml` and the database in
   `.env`'s `DATABASE_URL` are both `b2b_saas`. Change them together.
 - **Your permissions.** `projects:read`, `projects:write` and `projects:archive`
@@ -106,6 +114,17 @@ fake-tenant tests.
 - **`oauth2/`, `routes/auth/`, `api-client.ts`, and `config.ts`.** Hosted
   sign-in through the BFF, the cookie-plus-CSRF-header convention, and
   configuration that fails the boot when a value is missing.
+- **`oauth2/session-page.ts`.** Each page request reads its session on the
+  server, so a signed-in page renders signed in without JavaScript. It passes
+  the page the person's id and username and the id of the organization they act
+  in, and nothing else from the session. If you show more, add display fields to
+  `displayState`; never a token or a cookie value, and never something the page
+  then authorizes from. Authorization stays in `/api`. Keep the
+  `Cache-Control: private, no-store` it sets. It skips only paths no page
+  renders the session on (`/api`, `/auth`, `/build`, `/healthz`, and the files
+  that exist in `public/`), decided on the decoded path routing uses. A missing
+  path under one of those prefixes still reaches the catch-all not-found page,
+  which renders signed out and carries no personal data.
 - **`data/session-store.ts` and the `sessions` table.** Sessions in your
   database, encrypted under `SESSION_SECRET`, so a restart keeps people signed
   in and sign-out ends the session on the server. Replace the store only with
@@ -145,6 +164,32 @@ models the organization API used by the demo. Its people and memberships live in
 memory, and it sends no email or webhooks. Validate those deliveries against
 your real tenant.
 
+## Leaving
+
+What your people rely on lives in two places:
+
+- **In your tenant:** the people, the organizations and their members and
+  invitations, the permissions `projects:read`, `projects:write` and
+  `projects:archive`, the roles carrying them, and who holds which role in which
+  organization. The dashboard's **Export** page, **Download directory export**,
+  returns all of it in one NDJSON file: `user`, `organization`,
+  `organization_membership`, `organization_invitation`, `organization_role`,
+  `permission` and `role_assignment` records, and your `application` records. It
+  holds no password hashes; the
+  [export guide](https://www.udibo.com/docs/identity/export) says what it does
+  and does not carry, and what to plan for sign-in after a move.
+- **In this app's own database:** every project, keyed by the tenant's
+  organization id, and the team activity feed, one row per webhook delivery it
+  verified. It is your Postgres; `pg_dump` takes it. The `sessions` table holds
+  only signed-in browsers, so leaving it behind just signs people out.
+
+A move keeps your projects and needs the new identity provider to issue tokens
+that carry an organization id and the permissions, or a mapping from your
+tenant's organization ids to its own. The organization screens, the live
+`POST /api/check` and the webhook endpoint call your tenant today
+(`udibo/tenant-api.ts`, `udibo/webhook.ts`), so each needs the new service's
+equivalent.
+
 ## What is where
 
 ```text
@@ -153,6 +198,7 @@ api-client.ts        # how this app's pages call this app's API: cookie + CSRF h
 names.ts             # the rule for a project or organization name, shared by forms and API
 oauth2/
   server.ts          # server-only: discovery client + BFF + introspection resource server
+  session-page.ts    # server-only: reads the session for each page, display fields only
   browser-client.ts  # browser-safe: the BffClient for the React provider
 udibo/
   tenant-api.ts      # the tenant's memberships, /api/check and organization API, with the caller's own token
@@ -168,8 +214,8 @@ data/
   activity.ts        # the webhook-fed feed, and the delivery-id dedupe
   session-store.ts   # the BFF's sessions, encrypted in the sessions table
 routes/
-  main.ts            # logging, cookie presence and development-panel loader
-  main.tsx           # root layout — <OAuth2Provider> wraps the app
+  main.ts            # logging, the session read and development-panel loader
+  main.tsx           # root layout — <OAuth2Provider> wraps the app, seeded from the loader
   index.tsx          # public landing; index.ts redirects existing sessions into /app
   app/               # workspace pages and the signed-out navigation guard
   invitation.tsx     # the invitation landing the emails open  -> /invitation

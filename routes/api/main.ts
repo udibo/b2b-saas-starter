@@ -28,12 +28,12 @@
  * to the matching endpoint on the tenant's host and hands back what it
  * answered, so this app's own screens create, rename and delete organizations,
  * invite teammates and withdraw invitations, show a roster and remove people
- * from it, and grant or revoke an application role inside one, instead of
- * sending people to a hosted page for any of it. They carry no authorization
- * logic of their own and must not grow any — the tenant decides from the
- * caller's accepted membership, which is why none of them takes a tenant, and
- * the ids they do take (a member, an invitation, a role) name what the caller
- * is acting **on**, never who is acting.
+ * from it, and list, grant or revoke the application roles a member holds in
+ * one, instead of sending people to a hosted page for any of it. They carry no
+ * authorization logic of their own and must not grow any — the tenant decides
+ * from the caller's accepted membership, which is why none of them takes a
+ * tenant, and the ids they do take (a member, an invitation, a role) name what
+ * the caller is acting **on**, never who is acting.
  *
  * One of them composes several tenant calls: `DELETE
  * /organizations/:organizationId/members/:userId` removes a **person**. A
@@ -95,6 +95,7 @@ import {
   deleteOrganization,
   grantMemberRole,
   inviteToOrganization,
+  listMemberAppRoles,
   listMemberRoles,
   listMemberships,
   listOffers,
@@ -299,6 +300,17 @@ app.delete(
     return result.ok ? c.body(null, 204) : refused(c, result.refusal);
   },
 );
+
+app.get("/organizations/:organizationId/members/:userId/roles", async (c) => {
+  const result = await listMemberAppRoles(
+    authorization(c),
+    c.req.param("organizationId"),
+    c.req.param("userId"),
+  );
+  return result.ok
+    ? c.json({ roles: result.value })
+    : refused(c, result.refusal);
+});
 
 app.post("/organizations/:organizationId/members/:userId/roles", async (c) => {
   const body = await c.req.json().catch(() => null);

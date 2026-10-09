@@ -19,7 +19,9 @@ The one staleness this starter does contain is **its own copy**. The BFF
 resolves your user once in the sign-in callback and stores that projection in
 the session, so that projection is as old as the sign-in — re-read it rather
 than trusting it. The API routes above never touch that copy: they read the
-introspection response for the request in hand.
+introspection response for the request in hand. Render from it — show a name, or
+mark the active organization, on a page the server renders — and never authorize
+from it.
 
 **But a claim is only an answer about a scope**, and this is the trap the route
 has to handle. When the credential carries `org_id`, the permission set was
@@ -119,6 +121,7 @@ GET    {UDIBO_ISSUER}/api/organizations/{id}/member-roles
 POST   {UDIBO_ISSUER}/api/organizations/{id}/invitations
 GET    {UDIBO_ISSUER}/api/organizations/{id}/invitations
 DELETE {UDIBO_ISSUER}/api/organizations/{id}/invitations/{invitationId}
+GET    {UDIBO_ISSUER}/api/organizations/{id}/members/{userId}/roles
 POST   {UDIBO_ISSUER}/api/organizations/{id}/members/{userId}/roles
 DELETE {UDIBO_ISSUER}/api/organizations/{id}/members/{userId}/roles/{roleId}
 ```
@@ -270,18 +273,25 @@ failed. Neither belongs in front of an end user.
 
 Granting one of **your** application roles to a member who has already joined is
 `POST …/members/{userId}/roles` with `{ "roleId" }`, and its `DELETE` twin takes
-it away; both are relayed here and both are proved by the suite. Your tenant
-gives a screen everything it needs: `member-roles` names each application role
-with the `id` the grant takes (the built-in tiers carry none — they are
+it away; `routes/app/settings/members/[userId].tsx` is the **App access** screen
+built on them, one per member, linked from the roster. It reads two answers your
+tenant gives a screen for exactly this: `member-roles` names each application
+role with the `id` the grant takes (the built-in tiers carry none — they are
 constants, not rows, and nothing to grant), and `GET …/members/{userId}/roles`
-lists what a member already holds here. What this app does not have yet is the
-screen itself, and the reason is the demo: the stand-in tenant `deno task demo`
-runs against models neither of those two answers, and a screen the stand-in
-cannot answer would have to show an error state or invent data. It lands once
-the stand-in models them; until then the README grants the role through the API.
-There is no hosted organization page to send your people to either: on your
-tenant's host `/organizations` redirects to Udibo's own site, so a link there
-would take them out of your product.
+lists what the member already holds here, so the picker offers only what they
+lack and each held role gets its own Revoke. A held role with no `id` is a
+built-in one another surface placed, and is revoked by its slug. The screen
+shows its controls only to an owner or admin, from the roles on the caller's
+membership — a hint, not a check. The roster read it starts from is open to any
+member; the held-roles, member-roles, grant and revoke calls are manager-only on
+your tenant, and a plain member who sends one is refused there with the `404` an
+unknown organization gets. A plain member who opens the URL sees the screen's
+own "cannot manage app access" state instead, because the screen sends no
+request for them. The stand-in tenant behind `deno task demo` answers all of
+them, and the demo makes ada Project lead in Acme through the same grant. There
+is no hosted organization page to send your people to either: on your tenant's
+host `/organizations` redirects to Udibo's own site, so a link there would take
+them out of your product.
 
 **The invitee comes back either way.** The invitation `POST` passes a
 `return_to` of this app's own `APP_ORIGIN`, so the link the tenant emails
@@ -371,8 +381,24 @@ redirects `/` into `/app/projects`; `/app` sends visitors without one to sign-in
 and preserves their destination. Cookie presence helps navigation only. API
 routes continue to authenticate and authorize every request.
 
-Signed-in pages load after hydration. A stale cookie presents a sign-in link
-when the session is gone. Loading, empty, error and retry states sit alongside
-the content they affect; writes retain input on failure and prevent duplicate
-submission. Destructive actions require confirmation and move focus back into
-the page after their controls disappear.
+A signed-in page also renders on the server. The root middleware
+(`oauth2/session-page.ts`) calls `bff.readSession(c)`, which answers what
+`GET /auth/session` answers the browser: whether the session is live, and who it
+is for. A session past its lifetime, or one whose row is gone, reads as signed
+out. The root loader returns that state, and `routes/main.tsx` passes it to the
+provider as `initialState`, so the first response carries the workspace shell
+and the person's name, and a cookie whose session ended gets "Your session
+ended" with a Sign in link rather than a blank shell. The state is display-only:
+the person's id and username, the id of the organization the session acts in
+(which is how the switcher marks the active one once `/api/organizations`
+answers), whether a session is live, and when its access token lapses. It
+carries no token, no cookie value and no copy of the permissions, and nothing
+authorizes from it — `/api` still introspects the token on every request, which
+is why Archive is allowed in Acme and refused in Initech without the page ever
+deciding. Pages built from it are sent `Cache-Control: private, no-store`.
+
+What each project, member and organization shows still loads after hydration,
+through `/api`. Loading, empty, error and retry states sit alongside the content
+they affect; writes retain input on failure and prevent duplicate submission.
+Destructive actions require confirmation and move focus back into the page after
+their controls disappear.

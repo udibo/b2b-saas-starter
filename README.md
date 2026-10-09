@@ -4,6 +4,70 @@ A multi-organization project workspace on Deno, React and Postgres. Try the app
 without an account, then connect your own identity tenant and replace the sample
 projects with your product's data.
 
+![The signed-in Projects page, as `deno task demo` serves it: a sidebar with Projects, Activity and Settings and the signed-in person's name, and Acme's two sample projects beside a New project link.](docs/screenshot.png)
+
+## What you get
+
+- **A demo that needs no account.** `deno task demo` runs the app against a
+  stand-in identity tenant on your machine, with four people and two
+  organizations to sign in as.
+- **Sign-in on your tenant's hosted pages.** Sign-up, passwords, two-factor and
+  social sign-in happen there, so this app renders no credential form. The
+  session lives on the server, encrypted in this app's Postgres behind an
+  HttpOnly cookie, and the tokens never reach the browser. It survives a
+  restart, every instance on the database honours the same cookie, and signing
+  out ends it. A signed-in page renders signed in before JavaScript runs (see
+  [`docs/why.md`](docs/why.md#product-pages)).
+- **Organizations, run from your own screens**
+  ([`/docs/identity/organizations`](https://www.udibo.com/docs/identity/organizations)).
+  People create, rename and delete organizations, invite teammates and withdraw
+  invitations, see who is in each one and remove them, and accept the invitation
+  your tenant emails on this app's own `/invitation` page. Each call reaches
+  your tenant with the signed-in person's own token, never a credential of the
+  app's.
+- **Roles you define, assigned inside an organization**
+  ([`/docs/identity/permissions`](https://www.udibo.com/docs/identity/permissions)).
+  You register `projects:read`, `projects:write` and `projects:archive` and the
+  roles that carry them. An owner or admin gives a person a role inside an
+  organization from **Settings → Members → App access**, and what that person
+  may do moves with it.
+- **Your permissions, checked two ways.** Listing and creating projects read the
+  `permissions` claim. Archiving a project, and the Archive control on its page,
+  ask your tenant live (`POST /api/check`), so a role assigned a moment ago
+  already counts.
+  [`docs/why.md`](docs/why.md#two-ways-to-authorize-and-when-each-is-right) says
+  when each is right.
+- **Each organization's data kept apart.** A new project goes into the
+  organization the credential names, never one the request body names. A project
+  in an organization the person does not belong to answers `404`, the same as
+  one that does not exist.
+- **Webhooks verified before they are stored**
+  ([`/docs/identity/webhooks`](https://www.udibo.com/docs/identity/webhooks)).
+  Organization events arrive signed and are checked before anything is written.
+  A retried delivery is recorded once. They fill the team activity feed.
+- **Pages to build on.** A public landing page, Projects, New project, project
+  detail, Activity and Settings, with loading, empty, error and retry states and
+  a theme that follows the visitor's light or dark setting. Your product name,
+  tagline and support address live in `brand.ts`, your mark in
+  `components/logo.tsx`, and your colors in `main.css`.
+- **Two deploy paths.** A Dockerfile that runs as an unprivileged user with a
+  health check, and the steps for Deno Deploy. A missing setting stops the app
+  at startup.
+- **Tested.** `deno task test` runs this app's own suite against a stand-in
+  identity tenant and throwaway Postgres databases, with Docker and no account.
+  This repository's GitHub Actions workflow runs `deno task check`,
+  `deno task build` and `deno task test` on every push to `main` and every pull
+  request; the runs are at
+  [github.com/udibo/b2b-saas-starter/actions](https://github.com/udibo/b2b-saas-starter/actions).
+  Upstream, where the starter is developed, its access checks are also
+  mutation-tested: each listed check is broken on purpose, and the build fails
+  unless a named test catches the break.
+
+Not here yet: a screen for defining permissions and the roles that carry them.
+You register those in your tenant's dashboard (see below), and this app assigns
+the roles you defined. Team activity fills only from your tenant's webhook
+deliveries, so it stays empty until you register the endpoint.
+
 ## Try it locally
 
 With Deno and Docker installed, run these commands from your copy:
@@ -25,12 +89,12 @@ creates a separate `b2b_saas_demo` database, applies its migrations, and runs
 against a local stand-in Udibo Identity tenant. No account or client credentials
 are needed.
 
-| Persona         | What to try                                                                                                                                                   |
-| --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `ada` (default) | Owner in Acme and member in Initech. Create a project in Acme, then open one and archive it. Switch to Initech and see read-only projects and no New project. |
-| `grace`         | Admin in Acme. Manage teammates; creating and archiving projects are refused.                                                                                 |
-| `alan`          | Member in Acme. Read projects; creating projects, invitations and archiving are refused.                                                                      |
-| `newbie`        | No memberships. Create an organization to get started.                                                                                                        |
+| Persona         | What to try                                                                                                                                                                                                                                              |
+| --------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ada` (default) | Owner and Project lead in Acme, member in Initech. Create a project in Acme, then open one and archive it. Switch to Initech and see read-only projects and no New project. In Acme, **Settings → Members → App access** grants or revokes Project lead. |
+| `grace`         | Admin in Acme. Manage teammates; creating and archiving projects are refused.                                                                                                                                                                            |
+| `alan`          | Member in Acme. Read projects; creating projects, invitations and archiving are refused.                                                                                                                                                                 |
+| `newbie`        | No memberships. Create an organization to get started.                                                                                                                                                                                                   |
 
 Stop the task with Ctrl-C and run `deno task demo grace` to switch person. The
 demo's sample projects come from `db/seed.ts`, which only the demo runs; an
@@ -46,43 +110,12 @@ screen. It models the organization API, but sends no email or webhook
 deliveries; team activity stays empty. Connecting a real tenant below gives you
 those integrations.
 
-## What you get
-
-What it assembles, and where each piece is documented:
-
-- **Hosted sign-in through a BFF** — a confidential OAuth2 client resolves your
-  tenant's endpoints from
-  `{UDIBO_ISSUER}/.well-known/oauth-authorization-server` (RFC 8414) and runs
-  the authorization-code flow through `@udibo/oauth2`'s Hono BFF. Your people
-  sign in on your tenant's hosted pages; tokens live server-side, encrypted in
-  this app's own database behind an HttpOnly cookie, and never reach the
-  browser. Sessions survive a restart, every instance on the database honours
-  the same cookie, and signing out ends the session on the server.
-- **Organizations, created, run and joined in this app's own screens**
-  ([`/docs/identity/organizations`](https://www.udibo.com/docs/identity/organizations))
-  — it creates, renames and deletes them, invites teammates and withdraws
-  invitations, shows a roster and removes people from it, and answers the
-  invitation link your tenant emails, all through your tenant's own organization
-  API with the signed-in person's token. See
-  [Organizations, from your own screens](docs/why.md#organizations-from-your-own-screens).
-- **Organization roles carrying your permissions**
-  ([`/docs/identity/permissions`](https://www.udibo.com/docs/identity/permissions))
-  — you register `projects:read`, `projects:write` and `projects:archive`; a
-  role in one organization carries the last two, and the app's features move
-  with it.
-- **A protected API honoring the `permissions` claim, with `POST /api/check` for
-  named projects.** The list, create, detail and archive routes demonstrate both
-  styles;
-  [Two ways to authorize](docs/why.md#two-ways-to-authorize-and-when-each-is-right)
-  is the whole argument.
-- **A webhook consumer that verifies signatures**
-  ([`/docs/identity/webhooks`](https://www.udibo.com/docs/identity/webhooks)) —
-  organization events arrive signed, are verified before anything is stored, and
-  fill the dashboard's team-activity feed.
-
 ## Run it against your tenant
 
-You need a Udibo Identity tenant. In the dashboard (`/identity/{tenantId}`):
+You need a Udibo Identity tenant. [udibo.com](https://www.udibo.com) shows
+whether sign-up is open and how to get an account. Until you have one, the demo
+above runs on your machine. Once you do, in the dashboard
+(`/identity/{tenantId}`):
 
 1. **Developers → Applications → Create application**: type first-party,
    confidential, grants `authorization_code` + `refresh_token`, redirect URI
@@ -111,18 +144,15 @@ One more step is not in the dashboard at all, because granting one of your roles
 inside an organization is that **organization's manager's** job rather than
 yours — you define the vocabulary, they decide who gets what. So start this app,
 sign in as the end user you just made, and make two organizations from the
-dashboard's own **Create organization** form. Grant yourself the application
-role carrying `projects:write` and `projects:archive` in **one** organization
-through the tenant's organization API, using your own signed-in credential:
-`POST /api/organizations/{id}/members/{userId}/roles` with the role's id from
-**Access control → Roles**. See
+dashboard's own **Create organization** form; you own both. Act in **one** of
+them, open **Settings → Members**, choose **App access** on your own row, and
+grant the role carrying `projects:write` and `projects:archive`. The screen
+offers the roles you created under **Access control → Roles** and shows only to
+an owner or admin of the organization; your tenant refuses anyone else's request
+whatever the screen shows. The role in one organization is what makes creating
+and archiving projects succeed there and be refused in the other.
 [Organizations, from your own screens](docs/why.md#organizations-from-your-own-screens)
-and the
-[organization API guide](https://www.udibo.com/docs/identity/organizations) for
-the request and required manager tier. The starter relays that call but has no
-App access control for it yet; `docs/why.md` says why and what it waits on. The
-role in one organization is what makes creating and archiving projects succeed
-there and be refused in the other.
+covers the calls behind the screen.
 
 Then start a database and create the tables. `compose.yaml` runs Postgres
 locally, and `DATABASE_URL` in `.env` already points at it; to use another
@@ -187,9 +217,27 @@ list, empty until somebody creates the first project, with **New project** only
 where your role allows it; each project has a detail page with an Archive
 confirmation only when allowed. Settings shows your team and the invitations
 sent to addresses without an account yet, lets a manager remove a person or
-withdraw one of those invitations, renames the organization, and lets an owner
-delete it; Activity shows organization updates once webhook deliveries arrive.
-The authorization model is explained in [docs/why.md](docs/why.md).
+withdraw one of those invitations, grants and revokes a member's roles under
+**App access**, renames the organization, and lets an owner delete it; Activity
+shows organization updates once webhook deliveries arrive. The authorization
+model is explained in [docs/why.md](docs/why.md).
+
+## Telemetry
+
+`.env` turns on Deno's built-in
+[OpenTelemetry](https://docs.deno.com/runtime/fundamentals/open_telemetry/)
+export (`OTEL_DENO=true`). It sends traces, metrics and logs over OTLP/HTTP to
+the `OTEL_EXPORTER_OTLP_ENDPOINT` it sets, `http://localhost:4318`. This starter
+bundles no collector, so nothing receives them until you run one. To see them
+locally, start Grafana's all-in-one collector, then open Grafana at
+<http://localhost:3000>:
+
+```bash
+docker run -p 3000:3000 -p 4317:4317 -p 4318:4318 grafana/otel-lgtm:0.8.1
+```
+
+Set `OTEL_DENO=false` in `.env.local` to turn it off. `deno task demo` always
+runs with it off.
 
 ## Deploy it
 
@@ -198,6 +246,12 @@ apply migrations as a release step, before the new version serves traffic.
 Register the production origin on your tenant first: its
 `{APP_ORIGIN}/auth/callback` redirect URI on the application, and its
 `{APP_ORIGIN}/webhooks/udibo` endpoint under **Developers → Webhooks**.
+
+`serve:prod` reads no env file, so production takes every `OTEL_*` value from
+its environment, not from `.env`. The image sets `OTEL_DENO=true`: add
+`-e OTEL_EXPORTER_OTLP_ENDPOINT=<your collector's OTLP/HTTP URL>` to receive the
+telemetry, or `-e OTEL_DENO=false` to export none. On Deno Deploy, set the same
+variables in the app's environment, or leave `OTEL_DENO` unset.
 
 ### With Docker
 
