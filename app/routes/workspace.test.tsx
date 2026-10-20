@@ -1,0 +1,203 @@
+import { render, screen, within } from "@testing-library/react";
+import { createRoutesStub } from "react-router";
+import { describe, expect, it } from "vitest";
+
+import { errorResponse, routeArgs, WORKSPACE } from "../../test/render.tsx";
+import { pageRequest, routeContext, SIGNED_OUT } from "../../test/route-context.ts";
+import Home, { loader as homeLoader } from "./home.tsx";
+import WorkspaceIndex, { loader as indexLoader } from "./workspace-index.tsx";
+import Workspace, { actInHref, ErrorBoundary, loader } from "./workspace.tsx";
+
+const ORGANIZATIONS = WORKSPACE.organizations;
+
+async function thrown(promise: Promise<unknown>): Promise<Response> {
+  try {
+    await promise;
+  } catch (error) {
+    if (error instanceof Response) return error;
+    throw error;
+  }
+  throw new Error("expected a thrown response");
+}
+
+describe("workspace loader", () => {
+  it("names the person and the organization the credential acts in", async () => {
+    const { context } = routeContext(() => ({
+      status: 200,
+      body: { organizations: ORGANIZATIONS, activeOrganizationId: "org-2" },
+    }));
+    expect(await loader(routeArgs(pageRequest("/app/projects"), context))).toEqual({
+      ended: false,
+      name: "Ada Lovelace",
+      organizations: ORGANIZATIONS,
+      activeOrganization: ORGANIZATIONS[1],
+      notice: null,
+    });
+  });
+
+  it("explains a refused organization switch the sign-in came back with", async () => {
+    const { context } = routeContext(() => ({
+      status: 200,
+      body: { organizations: ORGANIZATIONS, activeOrganizationId: "org-1" },
+    }));
+    expect(
+      await loader(
+        routeArgs(pageRequest("/app/projects?organization-switch=unavailable"), context),
+      ),
+    ).toMatchObject({ notice: expect.stringContaining("no longer be available") });
+  });
+
+  it("acts in no organization when the credential names none it lists", async () => {
+    const { context } = routeContext(() => ({
+      status: 200,
+      body: { organizations: ORGANIZATIONS, activeOrganizationId: null },
+    }));
+    expect(await loader(routeArgs(pageRequest("/app"), context))).toMatchObject({
+      activeOrganization: null,
+    });
+  });
+
+  it("sends a signed-out visitor to sign in, and says a dead session ended", async () => {
+    const out = routeContext(() => ({ status: 200 }), { session: SIGNED_OUT });
+    expect(
+      (await thrown(loader(routeArgs(pageRequest("/app/activity"), out.context)))).headers.get(
+        "location",
+      ),
+    ).toBe(`/auth/login?return_to=${encodeURIComponent("/app/activity")}`);
+    const ended = routeContext(() => ({ status: 200 }), {
+      session: SIGNED_OUT,
+      sessionEnded: true,
+    });
+    expect(await loader(routeArgs(pageRequest("/app"), ended.context))).toEqual({ ended: true });
+    expect(ended.calls).toEqual([]);
+  });
+});
+
+describe("Workspace layout", () => {
+  function renderWorkspace(loaderData: unknown, path = "/app/projects"): void {
+    const Stub = createRoutesStub([
+      {
+        id: "routes/workspace",
+        path: "/app",
+        Component: () => (
+          <Workspace {...({ loaderData } as unknown as Parameters<typeof Workspace>[0])} />
+        ),
+        HydrateFallback: () => null,
+        children: [{ path: "projects", Component: () => <h1>Projects page</h1> }],
+      },
+    ]);
+    render(<Stub initialEntries={[path]} />);
+  }
+
+  it("switches organization through this app's own sign-in, marking the active one", async () => {
+    renderWorkspace(WORKSPACE);
+    const switcher = screen.getByRole("navigation", { name: "Organizations" });
+    expect(within(switcher).getByRole("link", { name: "Acme" })).toHaveAttribute(
+      "aria-current",
+      "true",
+    );
+    expect(within(switcher).getByRole("link", { name: "Initech" })).toHaveAttribute(
+      "href",
+      actInHref("initech"),
+    );
+    expect(within(switcher).getByRole("link", { name: "New organization" })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Sign out" })).toHaveAttribute("href", "/auth/logout");
+    expect(screen.getByText("Ada Lovelace")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Projects page" })).toBeInTheDocument();
+  });
+
+  it("shows a name that carries markup as text", async () => {
+    renderWorkspace({ ...WORKSPACE, name: '<img src=x onerror="alert(1)">' });
+    expect(screen.getByText('<img src=x onerror="alert(1)">')).toBeInTheDocument();
+    expect(document.querySelector("img")).toBeNull();
+  });
+
+  it("renders the session-ended page instead of the workspace, signing in again back to the same page", async () => {
+    renderWorkspace({ ended: true }, "/app/projects?view=all");
+    expect(screen.getByRole("heading", { name: "Your session ended" })).toBeInTheDocument();
+    expect(screen.queryByRole("navigation", { name: "Organizations" })).not.toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Sign in again" })).toHaveAttribute(
+      "href",
+      `/auth/login?return_to=${encodeURIComponent("/app/projects?view=all")}`,
+    );
+  });
+
+  it("builds a sign-in link that acts in an organization and lands where asked", () => {
+    expect(actInHref("acme", "/app/settings")).toBe(
+      `/auth/login?${new URLSearchParams({ organization: "acme", return_to: "/app/settings" })}`,
+    );
+  });
+
+  it("gives a page that answered not found its heading and the skip link's target", async () => {
+    const Stub = createRoutesStub([
+      {
+        id: "page",
+        path: "/app",
+        Component: () => null,
+        ErrorBoundary: ErrorBoundary as never,
+      },
+    ]);
+    render(
+      <Stub initialEntries={["/app"]} hydrationData={{ errors: { page: errorResponse(404) } }} />,
+    );
+    expect(screen.getByRole("heading", { name: "Page not found" })).toBeInTheDocument();
+    expect(screen.getByRole("main")).toHaveAttribute("id", "main");
+  });
+
+  it("sends /app to the projects page", () => {
+    expect(indexLoader().headers.get("location")).toBe("/app/projects");
+    expect(WorkspaceIndex()).toBeNull();
+  });
+});
+
+describe("Home", () => {
+  it("says why a sign-in came back without completing", () => {
+    const { context } = routeContext(() => ({ status: 200 }), { session: SIGNED_OUT });
+    expect(homeLoader(routeArgs(pageRequest("/?sign-in=failed"), context))).toEqual({
+      notice: "Sign-in did not complete. Please try again.",
+    });
+    expect(
+      homeLoader(routeArgs(pageRequest("/?organization-switch=unavailable"), context)).notice,
+    ).toContain("no longer be available");
+    expect(homeLoader(routeArgs(pageRequest("/"), context)).notice).toBeNull();
+  });
+
+  it("sends a visitor with a session, live or ended, on to the workspace with the query", () => {
+    const live = routeContext(() => ({ status: 200 }));
+    const ended = routeContext(() => ({ status: 200 }), {
+      session: SIGNED_OUT,
+      sessionEnded: true,
+    });
+    for (const { context } of [live, ended]) {
+      let caught: unknown;
+      try {
+        homeLoader(routeArgs(pageRequest("/?organization-switch=unavailable"), context));
+      } catch (error) {
+        caught = error;
+      }
+      expect(caught).toBeInstanceOf(Response);
+      expect((caught as Response).headers.get("location")).toBe(
+        "/app/projects?organization-switch=unavailable",
+      );
+    }
+  });
+
+  it("offers sign-in to a visitor, with the notice", async () => {
+    const Stub = createRoutesStub([
+      {
+        path: "/",
+        Component: () => (
+          <Home
+            {...({
+              loaderData: { notice: "Sign-in did not complete." },
+            } as unknown as Parameters<typeof Home>[0])}
+          />
+        ),
+        HydrateFallback: () => null,
+      },
+    ]);
+    render(<Stub initialEntries={["/"]} />);
+    expect(screen.getByRole("link", { name: "Sign in" })).toHaveAttribute("href", "/auth/login");
+    expect(screen.getByText("Sign-in did not complete.")).toBeVisible();
+  });
+});

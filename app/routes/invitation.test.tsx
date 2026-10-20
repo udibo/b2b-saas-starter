@@ -1,0 +1,240 @@
+import { render, screen } from "@testing-library/react";
+import { createRoutesStub } from "react-router";
+import { describe, expect, it } from "vitest";
+
+import { routeArgs } from "../../test/render.tsx";
+import { pageRequest, routeContext, SIGNED_OUT } from "../../test/route-context.ts";
+import Invitation, { action, INVITE_OUTCOMES, loader, ownPath } from "./invitation.tsx";
+
+const ORIGIN = "http://localhost:8007";
+const OFFER = "0b6a4a52-1c4c-4f2e-9d55-3c8f0c8e2f11";
+const LISTING = {
+  offers: [{ id: OFFER, organizationName: "Acme", roleName: "Member" }],
+  unverifiedEmail: null,
+};
+
+async function thrown(promise: Promise<unknown>): Promise<Response> {
+  try {
+    await promise;
+  } catch (error) {
+    if (error instanceof Response) return error;
+    throw error;
+  }
+  throw new Error("expected the loader to throw a response");
+}
+
+describe("ownPath", () => {
+  it("keeps a path on this origin, with its query", () => {
+    expect(ownPath("/app/projects?x=1", ORIGIN)).toBe("/app/projects?x=1");
+    expect(ownPath(`${ORIGIN}/app`, ORIGIN)).toBe("/app");
+  });
+
+  it("drops anything that leaves this origin or loops back to the landing", () => {
+    for (const value of [
+      "https://evil.example/app",
+      "//evil.example/app",
+      "/\\evil.example",
+      `${ORIGIN}//evil.example/app`,
+      `${ORIGIN}/\\evil.example`,
+      "http://localhost:9999/app",
+      "/invitation?organization-invite=x",
+      "javascript:alert(1)",
+      null,
+      "",
+    ]) {
+      expect(ownPath(value, ORIGIN)).toBeNull();
+    }
+  });
+
+  it("drops a same-origin path that normalization or dot segments turn protocol-relative", () => {
+    expect(ownPath("/%2F%2Fevil.example", ORIGIN)).toBe("/%2F%2Fevil.example");
+    for (const value of [
+      "/\t/evil.example",
+      "/.//evil.example/x",
+      "/%2e//evil.example/x",
+      "/.\\/evil.example",
+      "/a/..//evil.example/x",
+    ]) {
+      expect(ownPath(value, ORIGIN), value).toBeNull();
+    }
+  });
+});
+
+describe("invitation loader", () => {
+  it("hands the person on when the link names no invitation", async () => {
+    const { context } = routeContext(() => ({ status: 200 }));
+    expect(
+      (await thrown(loader(routeArgs(pageRequest("/invitation"), context)))).headers.get(
+        "location",
+      ),
+    ).toBe("/app");
+    expect(
+      (
+        await thrown(
+          loader(routeArgs(pageRequest("/invitation?return_to=%2Fapp%2Fsettings"), context)),
+        )
+      ).headers.get("location"),
+    ).toBe("/app/settings");
+  });
+
+  it("shows an outcome word to anyone, with no session", async () => {
+    for (const outcome of INVITE_OUTCOMES) {
+      const { context, calls } = routeContext(() => ({ status: 200 }), { session: SIGNED_OUT });
+      expect(
+        await loader(routeArgs(pageRequest(`/invitation?organization-invite=${outcome}`), context)),
+      ).toEqual({ offerId: null, outcome, continueTo: null, listing: null });
+      expect(calls).toEqual([]);
+    }
+  });
+
+  it("treats an id that is no uuid as the invalid outcome, never as something to accept", async () => {
+    const { context, calls } = routeContext(() => ({ status: 200 }));
+    expect(
+      await loader(
+        routeArgs(
+          pageRequest(
+            `/invitation?organization-invite=${encodeURIComponent("../projects/x/archive?")}`,
+          ),
+          context,
+        ),
+      ),
+    ).toMatchObject({ offerId: null, outcome: "invalid" });
+    expect(calls).toEqual([]);
+  });
+
+  it("sends a signed-out visitor through this app's own sign-in and back", async () => {
+    const { context } = routeContext(() => ({ status: 200 }), { session: SIGNED_OUT });
+    const path = `/invitation?organization-invite=${OFFER}`;
+    const response = await thrown(loader(routeArgs(pageRequest(path), context)));
+    expect(response.headers.get("location")).toBe(
+      `/auth/login?return_to=${encodeURIComponent(path)}`,
+    );
+  });
+
+  it("lists what is waiting for a signed-in person", async () => {
+    const { context, calls } = routeContext(() => ({ status: 200, body: LISTING }));
+    expect(
+      await loader(
+        routeArgs(
+          pageRequest(`/invitation?organization-invite=${OFFER}&return_to=%2Fapp`),
+          context,
+        ),
+      ),
+    ).toEqual({ offerId: OFFER, outcome: null, continueTo: "/app", listing: LISTING });
+    expect(calls[0]?.path).toBe("/api/offers");
+  });
+});
+
+describe("invitation action", () => {
+  const accept = (offerId: string) =>
+    new Request(`${ORIGIN}/invitation?organization-invite=${offerId}`, {
+      method: "POST",
+      body: new URLSearchParams({ offerId }),
+    });
+
+  it("accepts only an offer the listing came back with", async () => {
+    const { context, calls } = routeContext(() => ({ status: 200, body: LISTING }));
+    expect(
+      await action(routeArgs(accept("8d0e1a1e-0000-4000-8000-000000000000"), context)),
+    ).toEqual({
+      error: expect.stringContaining("not available for your account"),
+    });
+    expect(calls.map((call) => call.path)).toEqual(["/api/offers"]);
+  });
+
+  it("accepts the listed offer and names the organization joined", async () => {
+    const { context, calls } = routeContext((call) =>
+      call.method === "POST"
+        ? { status: 200, body: { status: "accepted", membership: { organizationId: "org-9" } } }
+        : { status: 200, body: LISTING },
+    );
+    expect(await action(routeArgs(accept(OFFER), context))).toEqual({
+      outcome: "accepted",
+      joined: { organizationId: "org-9", organizationName: "Acme" },
+    });
+    expect(calls[1]?.path).toBe(`/api/offers/${OFFER}/accept`);
+  });
+
+  it("hands back the tenant's own outcome word untouched", async () => {
+    for (const status of ["expired", "wrong-account", "invalid"]) {
+      const { context } = routeContext((call) =>
+        call.method === "POST" ? { status: 200, body: { status } } : { status: 200, body: LISTING },
+      );
+      expect(await action(routeArgs(accept(OFFER), context))).toEqual({ outcome: status });
+    }
+  });
+
+  it("asks to try again when the answer is not an outcome", async () => {
+    const { context } = routeContext((call) =>
+      call.method === "POST"
+        ? { status: 200, body: { status: "weird" } }
+        : { status: 200, body: LISTING },
+    );
+    expect(await action(routeArgs(accept(OFFER), context))).toEqual({
+      error: "Could not accept this invitation. Please try again.",
+    });
+  });
+});
+
+describe("Invitation page", () => {
+  function renderInvitation(loaderData: unknown, actionData?: unknown): void {
+    const Stub = createRoutesStub([
+      {
+        path: "/invitation",
+        Component: () => (
+          <Invitation
+            {...({ loaderData, actionData } as unknown as Parameters<typeof Invitation>[0])}
+          />
+        ),
+        HydrateFallback: () => null,
+      },
+    ]);
+    render(<Stub initialEntries={["/invitation"]} />);
+  }
+
+  it("offers each waiting invitation", async () => {
+    renderInvitation({ offerId: OFFER, outcome: null, continueTo: null, listing: LISTING });
+    expect(screen.getByRole("button", { name: "Accept invitation" })).toHaveAttribute(
+      "value",
+      OFFER,
+    );
+  });
+
+  it("says when the linked invitation is not among them, and when the address is unverified", async () => {
+    renderInvitation({
+      offerId: "8d0e1a1e-0000-4000-8000-000000000000",
+      outcome: null,
+      continueTo: null,
+      listing: { offers: [], unverifiedEmail: "ada@example.com" },
+    });
+    expect(screen.getByText(/not available for your account/)).toBeVisible();
+    expect(screen.getByText(/Verify ada@example.com/)).toBeInTheDocument();
+    expect(screen.getByText("No invitations waiting")).toBeInTheDocument();
+  });
+
+  it("continues into the organization joined through this app's own sign-in", async () => {
+    renderInvitation(
+      { offerId: OFFER, outcome: null, continueTo: null, listing: LISTING },
+      { outcome: "accepted", joined: { organizationId: "org-9", organizationName: "Acme" } },
+    );
+    const link = screen.getByRole("link", { name: "Continue to Acme" });
+    expect(link).toHaveAttribute(
+      "href",
+      `/auth/login?${new URLSearchParams({ organization: "org-9", return_to: "/app/projects" })}`,
+    );
+  });
+
+  it("renders an outcome word from the link", async () => {
+    renderInvitation({
+      offerId: null,
+      outcome: "expired",
+      continueTo: "/app/settings",
+      listing: null,
+    });
+    expect(screen.getByText(/This invitation expired/)).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Go to your workspace" })).toHaveAttribute(
+      "href",
+      "/app/settings",
+    );
+  });
+});
