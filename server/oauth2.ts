@@ -47,6 +47,9 @@ export interface Auth {
   resourceServer: HonoResourceServer<TenantClient, TenantUser>;
 }
 
+// At your tenant's limits (500 permissions of 120 characters, 500 tenant-wide roles of 100) an introspection answer reaches about 165 KB.
+const MAX_INTROSPECTION_BYTES = 256 * 1024;
+
 function strings(claim: unknown): string[] {
   return Array.isArray(claim) ? claim.filter((entry) => typeof entry === "string") : [];
 }
@@ -71,6 +74,7 @@ export function createAuth(config: Config, db: Database): Auth {
     introspectionEndpoint: `${config.issuer}/api/oauth2/introspect`,
     clientId: config.clientId,
     clientSecret: config.clientSecret,
+    maxResponseBytes: MAX_INTROSPECTION_BYTES,
     getClient: (data) => ({ id: data.client_id ?? "" }),
     getUser: (data) =>
       data.sub

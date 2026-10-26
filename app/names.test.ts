@@ -23,6 +23,13 @@ describe("nameProblem", () => {
   it("refuses a name with nothing visible in it", () => {
     for (const name of ["", " ", "　", "́"]) expect(nameProblem(name)).toBe("missing");
   });
+
+  it("refuses a name of blank Braille cells or private-use characters, as Udibo's API does", () => {
+    for (const codePoints of [[0x2800, 0x2800], [0xe000], [0x3164]]) {
+      expect(nameProblem(String.fromCodePoint(...codePoints))).toBe("missing");
+    }
+    expect(nameProblem(String.fromCodePoint(0x2801, 0x2800, 0x2803))).toBeNull();
+  });
 });
 
 describe("nameProblemCopy", () => {
