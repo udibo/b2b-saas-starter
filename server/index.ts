@@ -12,6 +12,7 @@ import { createServerApp } from "./app.ts";
 import { readConfig } from "./config.ts";
 import { connect } from "./db/client.ts";
 import { createLoadContext } from "./load-context.ts";
+import { requestTimeoutServerOptions } from "./request-timeout.ts";
 
 const config = readConfig(process.env);
 const server = createServerApp(config, connect(config.databaseUrl));
@@ -21,6 +22,7 @@ export default await createHonoServer({
   defaultLogger: false,
   // @udibo/oauth2 0.15.0's bff.attachToken() copies the request with `new Request(c.req.raw, …)`, which only the adapter's own Request accepts.
   overrideGlobalObjects: true,
+  customNodeServer: { serverOptions: requestTimeoutServerOptions() },
   configure(app) {
     app.route("/", server.app);
   },

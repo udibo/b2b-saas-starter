@@ -12,7 +12,7 @@ export const NAME_LIMIT = 100;
 export type NameProblem = "missing" | "hidden_characters" | "too_long";
 
 const HIDDEN = /[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/u;
-const VISIBLE = /[^\p{White_Space}\p{Default_Ignorable_Code_Point}\p{M}]/u;
+const VISIBLE = /(?![\p{Default_Ignorable_Code_Point}\u2800])[\p{L}\p{N}\p{P}\p{S}]/u;
 
 /** Why the trimmed `name` cannot be stored, or `null` when it can. */
 export function nameProblem(name: string): NameProblem | null {
