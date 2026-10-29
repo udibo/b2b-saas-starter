@@ -1,8 +1,12 @@
-import { screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { createRoutesStub, Outlet, useActionData, useLoaderData } from "react-router";
 import { describe, expect, it } from "vitest";
 
-import { renderPage, routeArgs } from "../../test/render.tsx";
+import { renderPage, routeArgs, WORKSPACE } from "../../test/render.tsx";
 import { pageRequest, routeContext } from "../../test/route-context.ts";
+import { LiveRegion } from "../components/ui.tsx";
+import type { Route } from "./+types/project";
 import ProjectNew, { action, loader as newProjectLoader } from "./project-new.tsx";
 import Project, { action as archive, loader as projectLoader } from "./project.tsx";
 import Projects, { loader } from "./projects.tsx";
@@ -223,13 +227,63 @@ describe("project page", () => {
     expect(screen.queryByRole("link", { name: "Archive project" })).not.toBeInTheDocument();
   });
 
-  it("says which project it just archived", async () => {
-    renderPage(Project, {
-      loaderData: { project: { ...ROADMAP, archived: true }, canArchive: true },
-      actionData: { ok: "Archived Roadmap." },
-    });
-    expect(screen.getByText("Archived Roadmap.")).toBeVisible();
-    expect(screen.getByText("This project is archived.")).toBeInTheDocument();
+  it("announces which project it just archived, and the revalidated archived state does not talk over it", async () => {
+    let project = ROADMAP;
+    const Stub = createRoutesStub([
+      {
+        id: "routes/workspace",
+        path: "/app",
+        loader: () => WORKSPACE,
+        HydrateFallback: () => null,
+        Component: () => (
+          <LiveRegion>
+            <Outlet />
+          </LiveRegion>
+        ),
+        children: [
+          {
+            id: "project",
+            path: "projects/p1",
+            loader: () => ({ project, canArchive: true }),
+            action: () => {
+              project = { ...ROADMAP, archived: true };
+              return { ok: "Archived Roadmap." };
+            },
+            HydrateFallback: () => null,
+            Component: function Page() {
+              return (
+                <Project
+                  {...({
+                    loaderData: useLoaderData(),
+                    actionData: useActionData(),
+                  } as Route.ComponentProps)}
+                />
+              );
+            },
+          },
+        ],
+      },
+    ]);
+    const { container } = render(
+      <Stub
+        initialEntries={["/app/projects/p1?confirm=archive"]}
+        hydrationData={{
+          loaderData: {
+            "routes/workspace": WORKSPACE,
+            project: { project: ROADMAP, canArchive: true },
+          },
+        }}
+      />,
+    );
+    await userEvent.setup().click(await screen.findByRole("button", { name: "Archive" }));
+    await waitFor(() =>
+      expect(screen.queryByRole("link", { name: "Archive project" })).not.toBeInTheDocument(),
+    );
+    const region = container.querySelector("[aria-live=polite]");
+    await waitFor(() => expect(region?.textContent).toBe("Archived Roadmap."));
+    const notice = screen.getAllByText("Archived Roadmap.").filter((node) => node !== region);
+    expect(notice).toHaveLength(1);
+    expect(screen.queryByText("This project is archived.")).not.toBeInTheDocument();
   });
 
   it("says an archived project is archived, and shows a refusal", async () => {

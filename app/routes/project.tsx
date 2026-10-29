@@ -60,8 +60,9 @@ export default function Project({ loaderData, actionData }: Route.ComponentProps
       {actionData && "error" in actionData ? (
         <Notice tone="danger">{actionData.error}</Notice>
       ) : null}
-      {actionData && "ok" in actionData ? <Notice tone="ok">{actionData.ok}</Notice> : null}
-      {project.archived ? (
+      {actionData && "ok" in actionData ? (
+        <Notice tone="ok">{actionData.ok}</Notice>
+      ) : project.archived ? (
         <Notice>This project is archived.</Notice>
       ) : canArchive ? (
         <Panel label="Archive">
