@@ -14,6 +14,8 @@ describe("Activity", () => {
     expect(describeEvent("admin.organization.create")).toBe("Organization created");
     expect(describeEvent("admin.organization.update")).toBe("Organization updated");
     expect(describeEvent("admin.organization.member.accepted")).toBe("Member joined");
+    expect(describeEvent("admin.organization.invitation.declined")).toBe("Invitation declined");
+    expect(describeEvent("admin.organization.member.declined")).toBe("Invitation declined");
     expect(describeEvent("webhook.test")).toBe("Test delivery");
     expect(describeEvent("admin.organization.something.new")).toBe("Organization changed");
   });
