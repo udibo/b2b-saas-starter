@@ -55,7 +55,9 @@ In your tenant's dashboard (`/identity/{tenantId}`):
    confidential, grants `authorization_code` and `refresh_token`, opaque access
    tokens, redirect URI `{APP_ORIGIN}/auth/callback` (locally,
    `http://localhost:8007/auth/callback` with environment `development`).
-   Create a client secret and keep both values.
+   Keep the defaults under **Organization at sign-in**: **Remember last used**
+   with **Allow personal use** on (below). Create a client secret and keep
+   both values.
 2. **Access control → Permissions**: register `projects:read`,
    `projects:write` and `projects:archive`.
 3. **Access control → Roles**: create one role carrying `projects:read` and
@@ -78,6 +80,33 @@ roles**, and assign the role carrying `projects:write` and `projects:archive`.
 Creating and archiving projects now succeed in that organization and are refused
 in the other. From then on, an owner or admin grants teammates their roles from
 this app's own **Settings → App access**.
+
+### Which organization a sign-in acts in
+
+**Sign in** names no organization, so your tenant settles one while the person
+signs in:
+
+- **No organization yet:** they sign in as Personal without being asked, and
+  can create an organization or accept an invitation from here.
+- **One or more organizations:** the first time, your tenant asks which
+  organization to use this app with, offering Personal too, and remembers the
+  answer for the next sign-in. If that organization stops being available to
+  them, they are asked again.
+
+Personal stays on because a person with no organization must still be able to
+sign in to create one or accept an invitation. Turned off, that person would
+see a page saying the app needs an organization instead.
+
+Choosing an organization from the workspace's **Organizations** list signs in
+again naming it (`/auth/login?organization=<slug>`). A named organization is
+never asked about and does not change the remembered answer, so the next fresh
+sign-in still starts where the person last chose on your tenant's page.
+
+Nothing here changes that remembered answer. This app is first-party and shows no
+consent screen, so it is not on the person's **Connected apps** page, and `/auth/login` forwards only
+`organization`. To offer it, add `prompt` to `forwardedParams` in
+`server/oauth2.ts` and link to `/auth/login?prompt=select_organization`: your
+tenant shows its page again and remembers the new answer.
 
 ## Run it
 
