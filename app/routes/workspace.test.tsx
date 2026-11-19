@@ -1,12 +1,13 @@
 import { render, screen, within } from "@testing-library/react";
-import { createRoutesStub } from "react-router";
-import { describe, expect, it } from "vitest";
+import { createRoutesStub, useRouteError } from "react-router";
+import { describe, expect, it, vi } from "vitest";
 
 import { errorResponse, routeArgs, WORKSPACE } from "../../test/render.tsx";
 import { pageRequest, routeContext, SIGNED_OUT } from "../../test/route-context.ts";
+import { SUPPORT_EMAIL } from "../brand.ts";
 import Home, { loader as homeLoader } from "./home.tsx";
 import WorkspaceIndex, { loader as indexLoader } from "./workspace-index.tsx";
-import Workspace, { actInHref, ErrorBoundary, loader } from "./workspace.tsx";
+import Workspace, { actInHref, ErrorBoundary, loader, useWorkspace } from "./workspace.tsx";
 
 const ORGANIZATIONS = WORKSPACE.organizations;
 
@@ -45,6 +46,19 @@ describe("workspace loader", () => {
         routeArgs(pageRequest("/app/projects?organization-switch=unavailable"), context),
       ),
     ).toMatchObject({ notice: expect.stringContaining("no longer be available") });
+  });
+
+  it("reads memberships from the organization API and supplies a name for a profile without one", async () => {
+    const { context, calls } = routeContext(
+      () => ({ status: 200, body: { organizations: [], activeOrganizationId: null } }),
+      { session: { isAuthenticated: true, user: { sub: "u1" } } },
+    );
+    expect(await loader(routeArgs(pageRequest("/app"), context))).toMatchObject({
+      name: "Your account",
+    });
+    expect(calls.map(({ method, path }) => [method, path])).toEqual([
+      ["GET", "/api/organizations"],
+    ]);
   });
 
   it("acts in no organization when the credential names none it lists", async () => {
@@ -100,10 +114,46 @@ describe("Workspace layout", () => {
       "href",
       actInHref("initech"),
     );
+    expect(within(switcher).getByRole("link", { name: "Initech" })).not.toHaveAttribute(
+      "aria-current",
+    );
+    expect(within(switcher).getByRole("link", { name: "Acme" })).toHaveClass("font-semibold");
+    expect(within(switcher).getByRole("link", { name: "Initech" })).toHaveClass("hover:bg-canvas");
+    for (const section of ["Projects", "Activity", "Settings"]) {
+      const link = screen.getByRole("link", { name: section });
+      expect(link).toHaveAttribute("href", "/app/" + section.toLowerCase());
+      expect(link).toHaveClass(section === "Projects" ? "font-semibold" : "hover:bg-canvas");
+    }
     expect(within(switcher).getByRole("link", { name: "New organization" })).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Sign out" })).toHaveAttribute("href", "/auth/logout");
     expect(screen.getByText("Ada Lovelace")).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Projects page" })).toBeInTheDocument();
+  });
+
+  it("keeps every membership available to switch to when none is active", () => {
+    renderWorkspace({ ...WORKSPACE, activeOrganization: null });
+    const switcher = within(screen.getByRole("navigation", { name: "Organizations" }));
+    for (const { name } of WORKSPACE.organizations) {
+      expect(switcher.getByRole("link", { name })).not.toHaveAttribute("aria-current");
+    }
+  });
+
+  it("explains a page mounted outside the workspace when it asks for workspace data", () => {
+    using _log = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    function MisplacedPage() {
+      return <h1>{useWorkspace().name}</h1>;
+    }
+    function PageError() {
+      const error = useRouteError();
+      return <h1>{error instanceof Error && error.message}</h1>;
+    }
+    const Stub = createRoutesStub([
+      { path: "/", Component: MisplacedPage, ErrorBoundary: PageError },
+    ]);
+    render(<Stub initialEntries={["/"]} />);
+    expect(
+      screen.getByRole("heading", { name: "useWorkspace is for pages inside the workspace." }),
+    ).toBeVisible();
   });
 
   it("shows a name that carries markup as text", async () => {
@@ -123,6 +173,7 @@ describe("Workspace layout", () => {
   });
 
   it("builds a sign-in link that acts in an organization and lands where asked", () => {
+    expect(actInHref("acme")).toBe("/auth/login?organization=acme&return_to=%2Fapp%2Fprojects");
     expect(actInHref("acme", "/app/settings")).toBe(
       `/auth/login?${new URLSearchParams({ organization: "acme", return_to: "/app/settings" })}`,
     );
@@ -197,6 +248,10 @@ describe("Home", () => {
       },
     ]);
     render(<Stub initialEntries={["/"]} />);
+    expect(screen.getByRole("link", { name: SUPPORT_EMAIL })).toHaveAttribute(
+      "href",
+      "mailto:" + SUPPORT_EMAIL,
+    );
     expect(screen.getByRole("link", { name: "Sign in" })).toHaveAttribute("href", "/auth/login");
     expect(screen.getByText("Sign-in did not complete.")).toBeVisible();
   });

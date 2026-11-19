@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 
 import { HonoResourceServer } from "@udibo/oauth2/hono/resource-server";
 
-import { APP_NAME, pageTitle, REALM, realmOf } from "./brand.ts";
+import { APP_NAME, pageTitle, REALM, realmOf, SUPPORT_EMAIL, TAGLINE } from "./brand.ts";
 
 const NAMES_A_HEADER_REFUSES = [
   "Acme Portal™",
@@ -26,6 +26,12 @@ async function challenge(name: string, headers: HeadersInit): Promise<Response> 
   app.get("/", (c) => c.text("reached"));
   return await app.request("/", { headers });
 }
+
+it("supplies a product name, a tagline and a support address", () => {
+  expect(APP_NAME.trim()).not.toBe("");
+  expect(TAGLINE.trim()).not.toBe("");
+  expect(SUPPORT_EMAIL).toMatch(/^[^\s@]+@[^\s@]+$/);
+});
 
 describe("realmOf", () => {
   it.each(NAMES_A_HEADER_REFUSES)(

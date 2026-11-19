@@ -8,7 +8,7 @@ import { Client } from "pg";
 import { afterAll, assert, beforeEach, describe, expect, inject, it, vi } from "vitest";
 
 import { DirectClient } from "@udibo/oauth2/client";
-import { sha256Hash } from "@udibo/oauth2/crypto";
+import { base64urlDecode, deriveSealKey, sha256Hash } from "@udibo/oauth2/crypto";
 import { HonoBff, MemoryAuthRequestStorageFactory } from "@udibo/oauth2/hono/bff";
 import type { SessionData, SessionStore } from "@udibo/oauth2/hono/bff";
 import { runSessionStoreContractTests } from "@udibo/oauth2/hono/bff/testing";
@@ -19,6 +19,8 @@ import { connect } from "./db/client.ts";
 import type { Database } from "./db/client.ts";
 import { sessions } from "./db/schema.ts";
 import { DatabaseSessionStore } from "./session-store.ts";
+
+vi.mock("node:timers/promises", { spy: true });
 
 const schema = await createTestSchema(inject("templateDatabaseUrl"));
 const db = connect(schema.url);
@@ -309,6 +311,43 @@ describe("DatabaseSessionStore", () => {
     }
   });
 
+  it("hands a released slot to the next waiting refresh and cancels its timeout", async () => {
+    const { pool } = namedPool({ max: 2 });
+    const release = Promise.withResolvers<void>();
+    try {
+      const store = new DatabaseSessionStore({
+        db: pool,
+        secrets: [SECRET],
+        refreshLockWaitMs: 2000,
+      });
+      const cookie = await store.create(session());
+      const entered = Promise.withResolvers<void>();
+      const first = store.withRefreshLock(cookie, () => {
+        entered.resolve();
+        return release.promise;
+      });
+      await entered.promise;
+      const deadline = Promise.withResolvers<"timeout">();
+      vi.mocked(delay).mockClear().mockReturnValueOnce(deadline.promise);
+      const second = store.withRefreshLock(cookie, () => Promise.resolve("next"));
+      await vi.waitFor(() =>
+        expect(delay).toHaveBeenCalledWith(2000, "timeout", expect.anything()),
+      );
+      const signal = vi.mocked(delay).mock.lastCall?.[2]?.signal;
+      release.resolve();
+      await first;
+      // Let the granted waiter observe its turn before manually expiring the timer.
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      const timerCancelledOnRelease = signal?.aborted;
+      deadline.resolve("timeout");
+      expect(await second).toBe("next");
+      expect(timerCancelledOnRelease).toBe(true);
+    } finally {
+      release.resolve();
+      await pool.$client.end();
+    }
+  });
+
   it("fails the refresh, not the process, when Postgres ends the lock's connection mid-refresh", async () => {
     const { pool, name } = namedPool();
     try {
@@ -421,6 +460,48 @@ describe("DatabaseSessionStore", () => {
     expect(stored).not.toContain("refresh-token-value");
   });
 
+  it("keeps persisted sessions readable by other instances using the v1 format", async () => {
+    const store = new DatabaseSessionStore({ db, secrets: [SECRET] });
+    const data = session();
+    const cookie = await store.create(data);
+    const [row] = await db
+      .select()
+      .from(sessions)
+      .where(eq(sessions.id, await sha256Hash(cookie)));
+    assert(row);
+    const packed = base64urlDecode(row.data);
+    const plaintext = await crypto.subtle.decrypt(
+      {
+        name: "AES-GCM",
+        iv: packed.slice(0, 12),
+        additionalData: new TextEncoder().encode(row.id),
+      },
+      await deriveSealKey(SECRET, "session-store:session-data:v1"),
+      packed.slice(12),
+    );
+    expect(JSON.parse(new TextDecoder().decode(plaintext))).toEqual(data);
+  });
+
+  it("allows refreshes of two different sessions to proceed independently across instances", async () => {
+    const old = new DatabaseSessionStore({ db, secrets: [SECRET] });
+    const first = await old.create(session());
+    const second = await old.create(session());
+    // An instance from the previous deployment uses the published lock namespace.
+    const id = await sha256Hash(first);
+    await db.transaction(async (tx) => {
+      await tx.execute(
+        sql`select pg_advisory_xact_lock(hashtextextended(${`session-store:refresh:${id}`}, 0))`,
+      );
+      const next = new DatabaseSessionStore({ db, secrets: [SECRET], refreshLockWaitMs: 200 });
+      await expect(next.withRefreshLock(first, () => Promise.resolve())).rejects.toMatchObject({
+        cause: { code: "55P03" },
+      });
+      expect(await next.withRefreshLock(second, () => Promise.resolve("refreshed"))).toBe(
+        "refreshed",
+      );
+    });
+  });
+
   it("refuses to update a destroyed session, so a sign-out cannot be undone", async () => {
     const store = new DatabaseSessionStore({ db, secrets: [SECRET] });
     const cookie = await store.create(session());
@@ -445,10 +526,21 @@ describe("DatabaseSessionStore", () => {
     expect(row?.expiresAt.getTime()).toBeLessThanOrEqual(Date.now() + DAY);
   });
 
-  it("stops reading a session whose sealed createdAt is past the bound, whatever expires_at says", async () => {
+  it("expires reads and refresh leases exactly at the sealed lifetime", async () => {
+    const now = Date.now();
+    using clock = vi.spyOn(Date, "now").mockReturnValue(now);
     const store = new DatabaseSessionStore({ db, secrets: [SECRET], maxAgeMs: DAY });
-    const cookie = await store.create(session({ createdAt: Date.now() - 2 * DAY }));
-    await db.update(sessions).set({ expiresAt: new Date(Date.now() + 10 * DAY) });
+    const data = session();
+    const cookie = await store.create(data);
+    await db.update(sessions).set({ expiresAt: new Date(now + 10 * DAY) });
+    clock.mockReturnValue(now + DAY - 1);
+    expect(await store.read(cookie)).toEqual(data);
+    clock.mockReturnValue(now + DAY);
+    await store.withRefreshLock(cookie, async (lease) => {
+      assert(lease);
+      await expect(lease.update(data)).rejects.toThrow("session is no longer active");
+      expect(await lease.destroy("refresh-token-value")).toBe(false);
+    });
     expect(await store.read(cookie)).toBeNull();
     await expect(store.update(cookie, session())).rejects.toBeInstanceOf(InvalidGrantError);
   });
@@ -463,7 +555,7 @@ describe("DatabaseSessionStore", () => {
       await db.update(sessions).set({ expiresAt: new Date(Date.now() - 1000) });
       return data;
     };
-    await expect(expire.update(cookie, session())).rejects.toBeInstanceOf(InvalidGrantError);
+    await expect(expire.update(cookie, session())).rejects.toThrow("session is no longer active");
     expect(await store.read(cookie)).toBeNull();
   });
 
@@ -485,7 +577,9 @@ describe("DatabaseSessionStore", () => {
     const store = new DatabaseSessionStore({ db, secrets: [SECRET] });
     const neverIssued = randomBytes(32).toString("base64url");
     expect(await store.read(neverIssued)).toBeNull();
-    await expect(store.update(neverIssued, session())).rejects.toBeInstanceOf(InvalidGrantError);
+    await expect(store.update(neverIssued, session())).rejects.toThrow(
+      "session is no longer active",
+    );
     expect(await db.select().from(sessions)).toEqual([]);
   });
 
@@ -505,6 +599,11 @@ describe("DatabaseSessionStore", () => {
     const stranger = new DatabaseSessionStore({ db, secrets: [secret()] });
     expect(await stranger.read(cookie)).toBeNull();
     await expect(stranger.update(cookie, session())).rejects.toBeInstanceOf(InvalidGrantError);
+    await stranger.withRefreshLock(cookie, async (lease) => {
+      assert(lease);
+      await expect(lease.update(session())).rejects.toBeInstanceOf(InvalidGrantError);
+      expect(await lease.destroy("refresh-token-value")).toBe(false);
+    });
     expect(await new DatabaseSessionStore({ db, secrets: [SECRET] }).read(cookie)).not.toBeNull();
   });
 
@@ -512,14 +611,14 @@ describe("DatabaseSessionStore", () => {
     const store = new DatabaseSessionStore({ db, secrets: [SECRET] });
     const cookie = await store.create(session());
     const id = await sha256Hash(cookie);
-    const { deriveSealKey, base64urlEncode } = await import("@udibo/oauth2/crypto");
+    const { base64urlEncode } = await import("@udibo/oauth2/crypto");
     const key = await deriveSealKey(SECRET, "session-store:session-data:v1");
     const nonce = crypto.getRandomValues(new Uint8Array(12));
     const ciphertext = new Uint8Array(
       await crypto.subtle.encrypt(
         { name: "AES-GCM", iv: nonce, additionalData: new TextEncoder().encode(id) },
         key,
-        new TextEncoder().encode(JSON.stringify({ hello: "world" })),
+        new TextEncoder().encode(JSON.stringify({ createdAt: Date.now() })),
       ),
     );
     await db

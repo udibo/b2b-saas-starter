@@ -32,7 +32,7 @@ import type { NameProblem } from "../app/names.ts";
 import type { ActivityStore } from "./data/activity.ts";
 import type { Project, ProjectStore } from "./data/projects.ts";
 import type { Auth, ProtectedEnv, TenantUser } from "./oauth2.ts";
-import { TenantApiError } from "./tenant-api.ts";
+import { TenantApiError, TenantCheckRefusedError } from "./tenant-api.ts";
 import type { Membership, TenantApi, TenantRefusal } from "./tenant-api.ts";
 
 /** What {@linkcode createApi} needs. */
@@ -81,13 +81,24 @@ export function createApi(deps: ApiDependencies): Hono<ProtectedEnv> {
   app.use(auth.bff.attachToken(), auth.resourceServer.protect());
 
   app.onError((error, c) => {
+    if (error instanceof TenantCheckRefusedError) {
+      if (error.retryAfter !== undefined) c.header("Retry-After", error.retryAfter);
+      return c.json(
+        {
+          error: "permission_check_refused",
+          detail: "The permission check is temporarily refused; try again after Retry-After.",
+        },
+        429,
+      );
+    }
     if (error instanceof TenantApiError) {
       return c.json({ error: "bad_gateway", detail: error.message }, 502);
     }
     throw error;
   });
 
-  const authorization = (c: Context<ProtectedEnv>): string => c.req.header("authorization") ?? "";
+  const authorization = (c: Context<ProtectedEnv>): string =>
+    `Bearer ${auth.resourceServer.getContext(c).token.accessToken}`;
   const caller = (c: Context<ProtectedEnv>): TenantUser | undefined =>
     auth.resourceServer.getContext(c).user;
 

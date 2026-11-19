@@ -32,8 +32,8 @@ export function routeArgs(
  * boundary, for a test's `hydrationData.errors`: `isRouteErrorResponse`
  * accepts it.
  */
-export function errorResponse(status: number): ErrorResponse {
-  const response = { status, statusText: "", internal: false, data: null };
+export function errorResponse(status: number, data: unknown = null): ErrorResponse {
+  const response = { status, statusText: "", internal: false, data };
   return response;
 }
 

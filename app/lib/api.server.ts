@@ -7,6 +7,8 @@ import { requestContext } from "../context.ts";
 export interface ApiAnswer<T = unknown> {
   status: number;
   body: T;
+  /** The API's `Retry-After` value on a 429, as it sent it. */
+  retryAfter?: string;
 }
 
 const FORWARDED = ["cookie", "user-agent", "accept-language"] as const;
@@ -29,7 +31,8 @@ export async function callApi<T = unknown>(
   if ((request.method === "GET" || request.method === "HEAD") && method !== "GET") {
     throw new Error(`${method} ${path} was called while handling a ${request.method} request.`);
   }
-  const { api, setCookies, sessionEnded } = context.get(requestContext);
+  const requestState = context.get(requestContext);
+  const { api, setCookies, sessionEnded } = requestState;
   const headers = new Headers({ "x-csrf": "1" });
   for (const name of FORWARDED) {
     const value = request.headers.get(name);
@@ -48,9 +51,15 @@ export async function callApi<T = unknown>(
     await response.body?.cancel();
     throw data(null, { status: 401 });
   }
+  const retryAfter = response.status === 429 ? response.headers.get("retry-after") : null;
+  if (retryAfter !== null) requestState.retryAfter = retryAfter;
   const text = await response.text();
-  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the caller names the shape this app's own API answers
-  return { status: response.status, body: (text ? JSON.parse(text) : null) as T };
+  return {
+    status: response.status,
+    // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the caller names the shape this app's own API answers
+    body: (text ? JSON.parse(text) : null) as T,
+    ...(retryAfter === null ? {} : { retryAfter }),
+  };
 }
 
 /** Where a signed-out visitor is sent to sign in, coming back to `request`'s page. */
@@ -63,12 +72,15 @@ export function signInRedirect(request: Request): Response {
 
 /**
  * The body of a 2xx answer. A 401 sends the visitor to sign in; any other
- * status becomes the route's error boundary with that status.
+ * status becomes the route's error boundary with that status; a 429 carries the
+ * API's `Retry-After` for the boundary to say when to try again.
  */
 export function expectOk<T>(request: Request, answer: ApiAnswer<T>): T {
   if (answer.status >= 200 && answer.status < 300) return answer.body;
   if (answer.status === 401) throw signInRedirect(request);
-  throw data(null, { status: answer.status });
+  throw data(answer.retryAfter === undefined ? null : { retryAfter: answer.retryAfter }, {
+    status: answer.status,
+  });
 }
 
 /** The organization the signed-in person acts in, or `null`. */

@@ -1,9 +1,11 @@
-import { screen, waitFor, within } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { useState } from "react";
+import { describe, expect, it, vi } from "vitest";
 
 import { renderPage, routeArgs, WORKSPACE } from "../../test/render.tsx";
 import type { ApiCall, FakeAnswer } from "../../test/route-context.ts";
 import { formPost, pageRequest, routeContext } from "../../test/route-context.ts";
+import { requestContext } from "../context.ts";
 import MemberAccess, {
   action as accessAction,
   loader as accessLoader,
@@ -81,6 +83,7 @@ describe("refusalCopy", () => {
       "You can't manage this organization.",
     );
     expect(refusalCopy("withdraw", { status: 404, body: {} })).toContain("no longer here");
+    expect(refusalCopy("remove", { status: 404, body: null })).toContain("no longer here");
     expect(refusalCopy("invite", { status: 409, body: {} })).toContain("open invitation");
     expect(refusalCopy("rename", { status: 409, body: {} })).toContain("handle is already in use");
     expect(refusalCopy("delete", { status: 409, body: {} })).toContain("can't be deleted");
@@ -101,6 +104,29 @@ describe("settings loader", () => {
       invitations: LOADED_INVITATIONS,
       roleOptions: ROLE_OPTIONS,
     });
+  });
+
+  it("requests each organization resource and leaves invitations valid through their expiry instant", async () => {
+    const expiry = "2030-02-01T00:00:00.000Z";
+    using now = vi.spyOn(Date, "now");
+    now.mockReturnValue(Date.parse(expiry));
+    const { context, calls } = organizationApi((call) =>
+      call.path.endsWith("/invitations")
+        ? { status: 200, body: { invitations: [{ ...INVITATIONS[0], expiresAt: expiry }] } }
+        : undefined,
+    );
+    const state = context.get(requestContext);
+    context.set(requestContext, { ...state, session: { isAuthenticated: false, user: null } });
+    expect(await loader(routeArgs(pageRequest("/app/settings"), context))).toMatchObject({
+      me: "",
+      invitations: [{ expiresAt: expiry, expired: false }],
+    });
+    expect(calls.map(({ path }) => path).sort()).toEqual([
+      "/api/organizations",
+      "/api/organizations/org-1/invitations",
+      "/api/organizations/org-1/member-roles",
+      "/api/organizations/org-1/members",
+    ]);
   });
 
   it("reads a plain member's 404s as nothing to manage", async () => {
@@ -127,6 +153,29 @@ describe("settings loader", () => {
 });
 
 describe("settings action", () => {
+  it("sends a person whose session ended while saving back to sign-in", async () => {
+    const { context } = organizationApi((call) =>
+      call.method === "POST" ? { status: 401, body: null } : undefined,
+    );
+    const refused = action(
+      routeArgs(formPost("/app/settings", { intent: "invite", email: "a@example.com" }), context),
+    );
+    await expect(refused).rejects.toMatchObject({ status: 302 });
+  });
+
+  it.each([
+    ["invite", { email: "ada@example.com" }],
+    ["withdraw", { invitationId: "i1" }],
+    ["delete", {}],
+  ] as const)("does not confirm %s for an unexpected successful status", async (intent, fields) => {
+    const { context } = organizationApi((call) =>
+      call.method === "GET" ? undefined : { status: 200, body: {} },
+    );
+    expect(
+      await action(routeArgs(formPost("/app/settings", { ...fields, intent }), context)),
+    ).toEqual({ intent, error: "That didn't work. Check the details and try again." });
+  });
+
   it("invites through the active organization and confirms", async () => {
     const { context, calls } = organizationApi((call) =>
       call.method === "POST" ? { status: 201, body: {} } : undefined,
@@ -145,19 +194,24 @@ describe("settings action", () => {
     });
   });
 
-  it.each(["nope", "a@b", "a b@example.com", "@example.com", "ada@", "  "])(
-    "refuses %j as an address, on the email field, before calling the API",
-    async (email) => {
-      const { context, calls } = organizationApi();
-      expect(
-        await action(routeArgs(formPost("/app/settings", { intent: "invite", email }), context)),
-      ).toEqual({
-        intent: "invite",
-        fieldErrors: { email: "Enter a valid email address." },
-      });
-      expect(calls.map((call) => call.path)).toEqual(["/api/organizations"]);
-    },
-  );
+  it.each([
+    "nope",
+    "a@b",
+    "a b@example.com",
+    "@example.com",
+    "ada@",
+    "ada@example.com extra",
+    "  ",
+  ])("refuses %j as an address, on the email field, before calling the API", async (email) => {
+    const { context, calls } = organizationApi();
+    expect(
+      await action(routeArgs(formPost("/app/settings", { intent: "invite", email }), context)),
+    ).toEqual({
+      intent: "invite",
+      fieldErrors: { email: "Enter a valid email address." },
+    });
+    expect(calls.map((call) => call.path)).toEqual(["/api/organizations"]);
+  });
 
   it("invites the address without the spaces around it", async () => {
     const { context, calls } = organizationApi((call) =>
@@ -309,6 +363,29 @@ describe("settings action", () => {
     });
   });
 
+  it("rejects a handle with a trailing separator and reports a generic rename refusal at the form", async () => {
+    const { context, calls } = organizationApi((call) =>
+      call.method === "PATCH" ? { status: 403, body: null } : undefined,
+    );
+    const rename = (slug: string) =>
+      action(
+        routeArgs(
+          formPost("/app/settings", {
+            intent: "rename",
+            name: "Acme Team",
+            slug,
+          }),
+          context,
+        ),
+      );
+    expect(await rename("acme-")).toMatchObject({ fieldErrors: { slug: expect.any(String) } });
+    expect(calls.filter(({ method }) => method === "PATCH")).toHaveLength(0);
+    expect(await rename("acme-team")).toEqual({
+      intent: "rename",
+      error: "Only an owner can do that.",
+    });
+  });
+
   it("signs in again after deleting the organization it acted in", async () => {
     const { context } = organizationApi((call) =>
       call.method === "DELETE" ? { status: 204 } : undefined,
@@ -324,6 +401,7 @@ describe("settings action", () => {
     expect(
       await action(routeArgs(formPost("/app/settings", { intent: "explode" }), context)),
     ).toMatchObject({
+      intent: "invite",
       error: expect.stringContaining("didn't work"),
     });
     const none = routeContext(() => ({
@@ -347,6 +425,63 @@ describe("Settings page", () => {
     invitations: LOADED_INVITATIONS,
     roleOptions: ROLE_OPTIONS,
   };
+
+  it("shows an empty invitation list, the selected organization's edit defaults and its current slug", () => {
+    const { container } = renderPage(Settings, { loaderData: { ...data, invitations: [] } });
+    expect(screen.getByText("No open invitations.")).toBeVisible();
+    expect(container.querySelector('input[name="currentName"]')).toHaveValue("Acme");
+    expect(container.querySelector('input[name="currentSlug"]')).toHaveValue("acme");
+  });
+
+  it("keeps the roster and edit form usable when the workspace no longer lists the selected organization", () => {
+    const { container } = renderPage(
+      Settings,
+      {
+        loaderData: { ...data, roleOptions: null },
+      },
+      {
+        workspace: { ...WORKSPACE, activeOrganization: null },
+        path: "/app/page?confirm=remove-user-2",
+      },
+    );
+    expect(screen.getByRole("heading", { name: "Settings" })).toBeVisible();
+    expect(
+      screen.getByRole("dialog", { name: "Remove Grace Hopper?" }),
+    ).toHaveAccessibleDescription(
+      "They lose every role they hold in this organization right away. You can invite them again later.",
+    );
+    expect(screen.getByLabelText("Role").querySelectorAll("option")).toHaveLength(0);
+    expect(screen.getByLabelText("Organization name")).toHaveValue("");
+    expect(screen.getByLabelText("Handle")).toHaveValue("");
+    expect(container.querySelector('input[name="currentName"]')).toHaveValue("");
+    expect(container.querySelector('input[name="currentSlug"]')).toHaveValue("");
+    expect(screen.queryByRole("link", { name: "Delete organization" })).not.toBeInTheDocument();
+  });
+
+  it("keeps the read-only organization details empty if the workspace no longer lists it", () => {
+    renderPage(
+      Settings,
+      { loaderData: { ...data, invitations: null } },
+      { workspace: { ...WORKSPACE, activeOrganization: null } },
+    );
+    const org = within(screen.getByRole("region", { name: "Organization" }));
+    expect(org.getByText("Name").nextElementSibling).toBeEmptyDOMElement();
+    expect(org.getByText("Handle").nextElementSibling).toBeEmptyDOMElement();
+  });
+
+  it("displays the email, built-in tiers in rank order, and unlisted roles by slug", () => {
+    const roles = ["project-lead", "member", "admin", "owner"];
+    renderPage(Settings, {
+      loaderData: {
+        ...data,
+        roleOptions: ROLE_OPTIONS.filter((r) => r.slug !== "project-lead"),
+        members: roles.map((role, i) => ({ ...MEMBERS[1], id: String(i), role })),
+      },
+    });
+    expect(
+      screen.getByText("grace@example.com · Owner, Admin, Member, project-lead"),
+    ).toBeVisible();
+  });
 
   it("lets a manager remove and grant access to others, never themself", async () => {
     renderPage(Settings, { loaderData: data });
@@ -404,6 +539,7 @@ describe("Settings page", () => {
     expect(dialog).toHaveAccessibleDescription(
       "They lose every role they hold in Acme right away. You can invite them again later.",
     );
+    expect(dialog.querySelector('input[name="intent"]')).toHaveValue("remove");
     expect(within(dialog).getByRole("button", { name: "Remove member" })).toHaveAttribute(
       "value",
       "user-2",
@@ -419,6 +555,12 @@ describe("Settings page", () => {
     expect(
       screen.getByRole("dialog", { name: "Withdraw the invitation to new@example.com?" }),
     ).toBeInTheDocument();
+    expect(
+      screen.getByRole("link", { name: "Withdraw the invitation to new@example.com" }),
+    ).toBeVisible();
+    expect(screen.getByRole("dialog").querySelector('input[name="intent"]')).toHaveValue(
+      "withdraw",
+    );
     expect(screen.getByRole("button", { name: "Withdraw invitation" })).toHaveAttribute(
       "value",
       "inv-1",
@@ -542,6 +684,51 @@ describe("Settings page", () => {
     ).toBeVisible();
   });
 
+  it("shows a refusal once, beside the matching form", () => {
+    renderPage(Settings, {
+      loaderData: data,
+      actionData: { intent: "remove", error: "Removal was refused." },
+    });
+    expect(screen.getAllByText("Removal was refused.")).toHaveLength(1);
+    expect(
+      within(screen.getByRole("region", { name: "Members" })).getByText("Removal was refused."),
+    ).toBeVisible();
+  });
+
+  it("leaves forms clear when there is no action result", () => {
+    renderPage(Settings, { loaderData: data, actionData: null });
+    expect(screen.getByLabelText("Email address")).not.toHaveAttribute("aria-invalid");
+    expect(
+      screen.getByRole("heading", { name: "Invite a teammate" }).nextElementSibling?.tagName,
+    ).toBe("FORM");
+  });
+
+  it("keeps validation on its own form and displays only text errors", () => {
+    renderPage(Settings, {
+      loaderData: data,
+      actionData: {
+        intent: "rename",
+        fieldErrors: { name: "Choose a different name.", slug: 123, email: "For another form" },
+      },
+    });
+    expect(screen.getByLabelText("Organization name")).toHaveAccessibleDescription(
+      "Choose a different name.",
+    );
+    expect(screen.getByLabelText("Handle")).not.toHaveAttribute("aria-invalid");
+    expect(screen.getByLabelText("Email address")).not.toHaveAttribute("aria-invalid");
+    expect(screen.getByRole("heading", { name: "Organization" }).nextElementSibling?.tagName).toBe(
+      "FORM",
+    );
+  });
+
+  it("handles a result without a field-error object", () => {
+    renderPage(Settings, { loaderData: data, actionData: { intent: "invite", fieldErrors: null } });
+    expect(screen.getByLabelText("Email address")).not.toHaveAttribute("aria-invalid");
+    expect(
+      screen.getByRole("heading", { name: "Invite a teammate" }).nextElementSibling?.tagName,
+    ).toBe("FORM");
+  });
+
   it("ties an invitation's address error to the email field and moves focus there", async () => {
     renderPage(Settings, {
       loaderData: data,
@@ -580,6 +767,109 @@ describe("Settings page", () => {
 const NAMES = { roleName: "Project lead", memberName: "Grace Hopper" };
 
 describe("member access", () => {
+  it("asks for a new sign-in if a role change receives an expired session", async () => {
+    const { context } = organizationApi((call) =>
+      call.method === "POST" ? { status: 401 } : undefined,
+    );
+    const request = formPost("/app/settings/members/user-2", { intent: "grant", roleId: "r1" });
+    await expect(
+      accessAction(routeArgs(request, context, { userId: "user-2" })),
+    ).rejects.toMatchObject({
+      status: 302,
+    });
+  });
+
+  it("names the role and member generically when the form omits their display labels", async () => {
+    const { context } = organizationApi((call) =>
+      call.method === "POST" ? { status: 201 } : undefined,
+    );
+    expect(
+      await accessAction(
+        routeArgs(
+          formPost("/app/settings/members/user-2", { intent: "grant", roleId: "r1" }),
+          context,
+          { userId: "user-2" },
+        ),
+      ),
+    ).toEqual({ ok: "Granted that role to This member." });
+  });
+
+  it("keeps each built-in role's revoke link when the role list changes order", () => {
+    const roles = [
+      { id: null, builtInRole: "admin", slug: "admin", name: "Admin" },
+      { id: null, builtInRole: "member", slug: "member", name: "Member" },
+    ];
+    function ReorderedRoles(props: Parameters<typeof MemberAccess>[0]) {
+      const [reversed, setReversed] = useState(false);
+      return (
+        <>
+          <button type="button" onClick={() => setReversed(true)}>
+            Reorder roles
+          </button>
+          <MemberAccess
+            {...props}
+            loaderData={{
+              canManage: true,
+              memberName: "Grace",
+              held: reversed ? [...roles].reverse() : roles,
+              grantable: [],
+            }}
+          />
+        </>
+      );
+    }
+    renderPage(ReorderedRoles, {});
+    const admin = screen.getByRole("link", { name: "Revoke Admin from Grace" });
+    fireEvent.click(screen.getByRole("button", { name: "Reorder roles" }));
+    expect(screen.getByRole("link", { name: "Revoke Admin from Grace" })).toBe(admin);
+  });
+
+  it("answers not found when the active organization is absent from the list", async () => {
+    const { context, calls } = routeContext(() => ({
+      status: 200,
+      body: { activeOrganizationId: "missing", organizations: WORKSPACE.organizations },
+    }));
+    await expect(
+      accessLoader(routeArgs(pageRequest("/x"), context, { userId: "missing" })),
+    ).rejects.toMatchObject({ init: { status: 404 } });
+    expect(calls.map((call) => call.path)).toEqual(["/api/organizations"]);
+  });
+
+  it("recognizes an admin alongside another role and lists only unassigned application roles", async () => {
+    const held = { id: "role-lead", slug: "project-lead", name: "Project lead" };
+    const { context } = organizationApi((call) => {
+      if (call.path === "/api/organizations")
+        return {
+          status: 200,
+          body: {
+            activeOrganizationId: "org-1",
+            organizations: [{ id: "org-1", name: "Acme", roles: ["member", "admin"] }],
+          },
+        };
+      if (call.path.endsWith("/member-roles"))
+        return {
+          status: 200,
+          body: {
+            roles: [
+              held,
+              { id: "role-reader", slug: "reader", name: "Reader" },
+              { slug: "owner", name: "Owner" },
+            ],
+          },
+        };
+      if (call.path.endsWith("/roles")) return { status: 200, body: { roles: [held] } };
+      return undefined;
+    });
+    expect(
+      await accessLoader(routeArgs(pageRequest("/x"), context, { userId: "missing" })),
+    ).toEqual({
+      canManage: true,
+      memberName: "This member",
+      held: [held],
+      grantable: [{ id: "role-reader", slug: "reader", name: "Reader" }],
+    });
+  });
+
   it("lists the roles held and the application roles left to grant", async () => {
     const { context, calls } = organizationApi((call) =>
       call.path.endsWith("/members/user-2/roles")
@@ -752,6 +1042,37 @@ describe("member access", () => {
     ).toEqual({ intent: "grant", roleName: "Project lead", memberName: "Grace Hopper" });
   });
 
+  it("shows a member with no app roles, no roles available to grant, and an action refusal", () => {
+    renderPage(MemberAccess, {
+      loaderData: { canManage: true, memberName: "Grace Hopper", held: [], grantable: [] },
+      actionData: { error: "Access changed." },
+    });
+    expect(screen.getByText("No roles yet.")).toBeVisible();
+    expect(screen.getByText("There are no more roles to grant.")).toBeVisible();
+    expect(screen.getByText("Access changed.")).toBeVisible();
+    expect(screen.queryByRole("button", { name: /Grant / })).toBeNull();
+  });
+
+  it("names the role and the affected member in the revoke confirmation", () => {
+    renderPage(
+      MemberAccess,
+      {
+        loaderData: {
+          canManage: true,
+          memberName: "Grace Hopper",
+          held: [{ id: "role-x", slug: "editor", name: "Editor" }],
+          grantable: [],
+        },
+      },
+      { path: "/app/page?confirm=revoke-role-x" },
+    );
+    const dialog = screen.getByRole("dialog", { name: "Revoke Editor from Grace Hopper?" });
+    expect(dialog).toHaveAccessibleDescription(
+      "Grace Hopper loses what Editor allows here right away.",
+    );
+    expect(dialog.querySelector('[name="roleId"]')).toHaveValue("role-x");
+  });
+
   it("renders grant and remove buttons for application roles", async () => {
     renderPage(MemberAccess, {
       loaderData: {
@@ -792,17 +1113,28 @@ describe("new organization", () => {
       body: { organization: { id: "org-new" } },
     }));
     const response = (await createOrganization(
-      routeArgs(post({ name: "Acme", slug: "acme" }), context),
+      routeArgs(post({ name: "Acme", slug: "acme-team" }), context),
     )) as Response;
     expect(calls[0]).toMatchObject({
       method: "POST",
       path: "/api/organizations",
-      body: { name: "Acme", slug: "acme" },
+      body: { name: "Acme", slug: "acme-team" },
     });
     expect(response.headers.get("location")).toBe(
       `/auth/login?${new URLSearchParams({ organization: "org-new", return_to: "/app/settings" })}`,
     );
   });
+
+  it.each(["acme-", "-acme", "acme--team", "acme-team.", "two-Words"])(
+    "refuses the invalid handle %s before calling the tenant",
+    async (slug) => {
+      const { context, calls } = routeContext(() => ({ status: 201 }));
+      expect(await createOrganization(routeArgs(post({ name: "Acme", slug }), context))).toEqual({
+        slugError: "Use lowercase letters, numbers and single hyphens.",
+      });
+      expect(calls).toEqual([]);
+    },
+  );
 
   it("checks the name and handle before calling the API", async () => {
     const { context, calls } = routeContext(() => ({ status: 201 }));
@@ -829,6 +1161,10 @@ describe("new organization", () => {
         { slugError: "Use lowercase letters, numbers and single hyphens." },
       ],
       [
+        { status: 403, body: {} },
+        { error: "Your account can't create an organization right now." },
+      ],
+      [
         { status: 429, body: {} },
         { error: "Your account can't create an organization right now." },
       ],
@@ -839,6 +1175,13 @@ describe("new organization", () => {
         await createOrganization(routeArgs(post({ name: "Acme", slug: "acme" }), context)),
       ).toEqual(expected);
     }
+  });
+
+  it("opens the organization form before any validation has occurred", () => {
+    renderPage(OrganizationNew, {});
+    expect(screen.getByRole("textbox", { name: "Name" })).not.toHaveAttribute("aria-invalid");
+    expect(screen.getByRole("textbox", { name: "Handle" })).not.toHaveAttribute("aria-invalid");
+    expect(screen.getByRole("button", { name: "Create organization" })).toBeEnabled();
   });
 
   it("renders the form with its refusals", async () => {

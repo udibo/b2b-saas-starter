@@ -114,6 +114,17 @@ export class TenantApiError extends Error {
   }
 }
 
+/** Thrown when the tenant refuses an access question for now (429); the API answers 429 with the same `Retry-After`. */
+export class TenantCheckRefusedError extends TenantApiError {
+  retryAfter: string | undefined;
+  constructor(endpoint: string, retryAfter: string | null) {
+    super(endpoint, 429);
+    this.name = "TenantCheckRefusedError";
+    this.retryAfter =
+      retryAfter !== null && /^[0-9]{1,9}$/.test(retryAfter) ? retryAfter : undefined;
+  }
+}
+
 const CALLER_CAUSED: readonly number[] = [400, 403, 404, 409, 429];
 
 function isCallerCaused(status: number): status is TenantRefusal["status"] {
@@ -320,6 +331,9 @@ export function createTenantApi(issuer: string): TenantApi {
       });
       if (!response.ok) {
         await response.body?.cancel();
+        if (response.status === 429) {
+          throw new TenantCheckRefusedError("POST /api/check", response.headers.get("retry-after"));
+        }
         throw new TenantApiError("POST /api/check", response.status);
       }
       const { results } = await documented<{ results: Record<string, boolean> }>(response);

@@ -1,8 +1,11 @@
 import { createHmac, randomBytes } from "node:crypto";
+import { IncomingMessage } from "node:http";
+import { Socket } from "node:net";
 
 import { Hono } from "hono";
 import { afterAll, describe, expect, inject, it, vi } from "vitest";
 
+import { REALM } from "../app/brand.ts";
 import { requestContext } from "../app/context.ts";
 import {
   BODY_LIMIT_BYTES,
@@ -27,22 +30,22 @@ const LOG: ServerLog = {
   error: (error) => logged.errors.push(error),
 };
 
+function serverConfig(overrides: Record<string, string | undefined> = {}) {
+  return readConfig({
+    APP_ENV: "test",
+    APP_ORIGIN: ORIGIN,
+    UDIBO_ISSUER: "http://tenant.localhost:1",
+    UDIBO_CLIENT_ID: "client",
+    UDIBO_CLIENT_SECRET: "secret",
+    UDIBO_WEBHOOK_SECRET: `whsec_${KEY.toString("base64url")}`,
+    DATABASE_URL: "postgres://unused",
+    SESSION_SECRET: randomBytes(32).toString("base64url"),
+    ...overrides,
+  });
+}
+
 function server(overrides: Record<string, string | undefined> = {}) {
-  return createServerApp(
-    readConfig({
-      APP_ENV: "test",
-      APP_ORIGIN: ORIGIN,
-      UDIBO_ISSUER: "http://tenant.localhost:1",
-      UDIBO_CLIENT_ID: "client",
-      UDIBO_CLIENT_SECRET: "secret",
-      UDIBO_WEBHOOK_SECRET: `whsec_${KEY.toString("base64url")}`,
-      DATABASE_URL: "postgres://unused",
-      SESSION_SECRET: randomBytes(32).toString("base64url"),
-      ...overrides,
-    }),
-    db,
-    LOG,
-  );
+  return createServerApp(serverConfig(overrides), db, LOG);
 }
 
 afterAll(async () => {
@@ -57,6 +60,47 @@ describe("createServerApp", () => {
     expect(logged.requests.length).toBeGreaterThan(0);
     expect(logged.requests.join("\n")).toContain("/auth/callback");
     expect(logged.requests.join("\n")).not.toContain(secret);
+  });
+
+  it("writes request lines to stdout and error details to stderr with the default logger", async () => {
+    const { app } = createServerApp(serverConfig(), db);
+    const failure = new Error("The downstream service stopped.");
+    app.get("/unavailable", () => {
+      throw failure;
+    });
+    using output = vi.spyOn(process.stdout, "write").mockReturnValue(true);
+    using errors = vi.spyOn(process.stderr, "write").mockReturnValue(true);
+    expect((await app.request(ORIGIN + "/unavailable")).status).toBe(500);
+    expect(output).toHaveBeenCalledWith(expect.stringMatching(/GET.*unavailable.*\n$/));
+    expect(errors).toHaveBeenCalledWith(failure.stack + "\n");
+    delete failure.stack;
+    expect((await app.request(ORIGIN + "/unavailable")).status).toBe(500);
+    expect(errors).toHaveBeenLastCalledWith(failure.message + "\n");
+  });
+
+  it("installs unread-body handling on Node requests that get an early response", async () => {
+    const { app } = server();
+    const incoming = new IncomingMessage(new Socket());
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(Uint8Array.of(1));
+        controller.close();
+      },
+    });
+    const request = new Request(`${ORIGIN}/app/projects`, {
+      method: "POST",
+      body,
+      duplex: "half",
+    } as RequestInit);
+    const response = await app.fetch(request, { incoming });
+    expect(response.status).toBe(403);
+    expect(response.headers.get("connection")).toBe("close");
+  });
+
+  it("serves the signed-out session on the mounted auth router", async () => {
+    const response = await server().app.request(ORIGIN + "/auth/session");
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ isAuthenticated: false, user: null });
   });
 
   it("answers an unexpected failure with a bare 500, logging the error and showing none of it", async () => {
@@ -128,6 +172,7 @@ describe("createServerApp", () => {
     for (const headers of crossSite) {
       const response = await app.request(`${ORIGIN}/app/settings`, { method: "POST", headers });
       expect(response.status).toBe(403);
+      expect(await response.text()).toBe("This form was sent from another site and was refused.");
     }
     const sameSite = await app.request(`${ORIGIN}/app/settings`, {
       method: "POST",
@@ -138,7 +183,7 @@ describe("createServerApp", () => {
 
   it("guards a page whose path only begins like /api, /auth or /webhooks, as it guards every other page", async () => {
     const { app } = server();
-    const lookalikes = ["/apiary", "/authors/new", "/webhooksmith"];
+    const lookalikes = ["/apiary", "/authors/new", "/webhooksmith", "/help/api/reference"];
     for (const path of lookalikes) app.post(path, (c) => c.text("action ran"));
     for (const path of lookalikes) {
       const response = await app.request(`${ORIGIN}${path}`, {
@@ -147,6 +192,11 @@ describe("createServerApp", () => {
       });
       expect([path, response.status]).toEqual([path, 403]);
     }
+  });
+
+  it("leaves the bare auth namespace to its router", async () => {
+    const response = await server().app.request("/auth", { method: "POST" });
+    expect(response.status).toBe(404);
   });
 
   it("refuses every API route without a session, not just the listing", async () => {
@@ -161,7 +211,7 @@ describe("createServerApp", () => {
     ] as const) {
       const response = await app.request(`${ORIGIN}${path}`, { method });
       expect(response.status, `${method} ${path}`).toBe(401);
-      expect(response.headers.get("www-authenticate")).toContain('Bearer realm="B2B SaaS starter"');
+      expect(response.headers.get("www-authenticate")).toContain(`Bearer realm="${REALM}"`);
     }
   });
 
@@ -346,6 +396,30 @@ describe("pageSessionOf", () => {
     ).toEqual({ isAuthenticated: true, user: { sub: "u1", name: "Ada", organizationId: "o1" } });
   });
 
+  it("retains authentication while omitting absent optional claims", () => {
+    expect(
+      pageSessionOf({
+        isAuthenticated: true,
+        user: { sub: "person", organizationId: 4 },
+        sessionExpiresIn: null,
+        logoutUrl: null,
+      }),
+    ).toStrictEqual({ isAuthenticated: true, user: { sub: "person" } });
+  });
+
+  it("requires an authenticated session and a subject before presenting a profile", () => {
+    const state = { sessionExpiresIn: null, logoutUrl: null };
+    for (const profile of [
+      { isAuthenticated: false, user: { sub: "u1" } },
+      { isAuthenticated: true, user: { name: "Ada" } },
+    ]) {
+      expect(pageSessionOf({ ...state, ...profile })).toEqual({
+        isAuthenticated: false,
+        user: null,
+      });
+    }
+  });
+
   it("reads a session without a person as signed out", () => {
     expect(
       pageSessionOf({ isAuthenticated: true, user: null, sessionExpiresIn: null, logoutUrl: null }),
@@ -355,6 +429,9 @@ describe("pageSessionOf", () => {
 
 describe("isSameOriginRequest", () => {
   it("lets safe methods through and checks a write's Origin when the browser sends no fetch metadata", () => {
+    for (const method of ["HEAD", "OPTIONS"]) {
+      expect(isSameOriginRequest(new Request(ORIGIN, { method }), ORIGIN)).toBe(true);
+    }
     expect(isSameOriginRequest(new Request(`${ORIGIN}/`), ORIGIN)).toBe(true);
     expect(
       isSameOriginRequest(
@@ -377,9 +454,9 @@ describe("createLoadContext", () => {
     const app = new Hono();
     app.get("*", async (c) => {
       const context = await createLoadContext(built, c);
-      const { session, sessionEnded, api } = context.get(requestContext);
+      const { session, sessionEnded, api, setCookies } = context.get(requestContext);
       const health = await api(new Request(`${ORIGIN}/healthz`));
-      return c.json({ session, sessionEnded, health: await health.text() });
+      return c.json({ session, sessionEnded, setCookies, health: await health.text() });
     });
     const stale = await app.request(`${ORIGIN}/app`, {
       headers: { cookie: `${built.auth.bff.cookieName}=gone` },
@@ -387,6 +464,7 @@ describe("createLoadContext", () => {
     expect(await stale.json()).toEqual({
       session: { isAuthenticated: false, user: null },
       sessionEnded: true,
+      setCookies: [],
       health: "ok",
     });
     const fresh = await app.request(`${ORIGIN}/app`);

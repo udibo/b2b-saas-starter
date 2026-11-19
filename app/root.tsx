@@ -11,14 +11,18 @@ import { requestContext } from "./context.ts";
 import "./app.css";
 
 /**
- * Copies the `Set-Cookie` lines the API answered with onto the response, and
- * marks it as one person's: every page may carry the signed-in state.
+ * Relays the API's `Set-Cookie` lines and a 429's `Retry-After` onto the response, and marks it
+ * as one person's: every page may carry the signed-in state.
  */
 export const middleware: MiddlewareFunction<Response>[] = [
   async ({ context }, next) => {
     const response = await next();
-    for (const cookie of context.get(requestContext).setCookies) {
+    const { setCookies, retryAfter } = context.get(requestContext);
+    for (const cookie of setCookies) {
       response.headers.append("set-cookie", cookie);
+    }
+    if (response.status === 429 && retryAfter !== undefined) {
+      response.headers.set("Retry-After", retryAfter);
     }
     response.headers.set("Cache-Control", "private, no-store");
     return response;

@@ -41,44 +41,47 @@ export interface Config {
   port: number;
 }
 
-function required(env: Readonly<Record<string, string | undefined>>, name: string): string {
-  const value = env[name]?.trim();
-  if (!value) {
-    throw new Error(`${name} is not set. Copy .env.example to .env and fill it in (README.md).`);
+const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
+
+function usesHttpsOrLoopbackHttp(url: URL): boolean {
+  return (
+    url.protocol === "https:" ||
+    (url.protocol === "http:" &&
+      (LOOPBACK_HOSTS.has(url.hostname) || url.hostname.endsWith(".localhost")))
+  );
+}
+
+function origin(value: string, name: string, problems: string[]): string {
+  if (!value) return value;
+  const url = URL.parse(value);
+  if (url === null || !usesHttpsOrLoopbackHttp(url)) {
+    problems.push(`${name} must be an HTTPS origin (HTTP is allowed only on a loopback host).`);
+  } else if (url.origin !== value.replace(/\/$/, "")) {
+    problems.push(`${name} must be an origin with no credentials, path, query or fragment.`);
+  } else {
+    return url.origin;
   }
   return value;
 }
 
-function origin(env: Readonly<Record<string, string | undefined>>, name: string): string {
-  const value = required(env, name);
-  const url = URL.parse(value);
-  if (url === null || (url.protocol !== "https:" && url.protocol !== "http:")) {
-    throw new Error(`${name} must be an http or https origin, such as https://app.example.com.`);
-  }
-  if (url.origin !== value.replace(/\/$/, "")) {
-    throw new Error(`${name} must be an origin with no path, query or fragment: ${url.origin}.`);
-  }
-  return url.origin;
-}
-
-function sessionSecrets(configured: string): string[] {
+function sessionSecrets(configured: string, problems: string[]): string[] {
   const secrets = configured.split(",").map((secret) => secret.trim());
+  if (!configured) return secrets;
   if (secrets.some((secret) => secret === "")) {
-    throw new Error("SESSION_SECRET is a comma-separated list of secrets with no empty entries.");
-  }
-  if (secrets.some((secret) => Buffer.byteLength(secret) < MIN_SESSION_SECRET_BYTES)) {
-    throw new Error(
+    problems.push("SESSION_SECRET is a comma-separated list of secrets with no empty entries.");
+  } else if (secrets.some((secret) => Buffer.byteLength(secret) < MIN_SESSION_SECRET_BYTES)) {
+    problems.push(
       `Each SESSION_SECRET entry needs at least ${MIN_SESSION_SECRET_BYTES} bytes of entropy. The README shows how to generate one.`,
     );
   }
   return secrets;
 }
 
-function port(value: string | undefined): number {
+function port(value: string | undefined, problems: string[]): number {
   if (value === undefined || value.trim() === "") return DEFAULT_PORT;
   const parsed = Number(value);
   if (!Number.isInteger(parsed) || parsed < 1 || parsed > 65_535) {
-    throw new Error(`PORT must be a port number from 1 to 65535, got ${value}.`);
+    problems.push("PORT must be a port number from 1 to 65535.");
   }
   return parsed;
 }
@@ -86,23 +89,34 @@ function port(value: string | undefined): number {
 /**
  * Reads and checks this app's configuration from `env`.
  *
- * @throws Error naming the first variable that is missing or malformed
+ * @throws Error listing each missing or malformed setting
  */
 export function readConfig(env: Readonly<Record<string, string | undefined>>): Config {
-  const appEnv = env.APP_ENV;
-  const webhookSecret =
-    appEnv === "development"
-      ? env.UDIBO_WEBHOOK_SECRET?.trim() || undefined
-      : required(env, "UDIBO_WEBHOOK_SECRET");
-  return {
-    appEnv,
-    appOrigin: origin(env, "APP_ORIGIN"),
-    issuer: origin(env, "UDIBO_ISSUER"),
-    clientId: required(env, "UDIBO_CLIENT_ID"),
-    clientSecret: required(env, "UDIBO_CLIENT_SECRET"),
-    webhookSecret,
-    databaseUrl: required(env, "DATABASE_URL"),
-    sessionSecrets: sessionSecrets(required(env, "SESSION_SECRET")),
-    port: port(env.PORT),
+  const problems: string[] = [];
+  function required(name: string): string {
+    const value = env[name]?.trim() ?? "";
+    if (!value) problems.push(`${name} is not set.`);
+    return value;
+  }
+
+  function requiredOrigin(name: string): string {
+    return origin(required(name), name, problems);
+  }
+
+  const config: Config = {
+    appEnv: env.APP_ENV,
+    appOrigin: requiredOrigin("APP_ORIGIN"),
+    issuer: requiredOrigin("UDIBO_ISSUER"),
+    clientId: required("UDIBO_CLIENT_ID"),
+    clientSecret: required("UDIBO_CLIENT_SECRET"),
+    webhookSecret:
+      env.APP_ENV === "development"
+        ? env.UDIBO_WEBHOOK_SECRET?.trim() || undefined
+        : required("UDIBO_WEBHOOK_SECRET"),
+    databaseUrl: required("DATABASE_URL"),
+    sessionSecrets: sessionSecrets(required("SESSION_SECRET"), problems),
+    port: port(env.PORT, problems),
   };
+  if (problems.length) throw new Error(problems.join("\n"));
+  return config;
 }

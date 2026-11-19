@@ -5,7 +5,7 @@
  * @module
  */
 
-import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useId, useRef, useState } from "react";
 import type { ComponentProps, ReactNode, RefObject } from "react";
 import { Form, Link, useLocation, useNavigate, useNavigation } from "react-router";
 
@@ -344,6 +344,7 @@ export function ConfirmAction({
   const closed = `${location.pathname}${params.size > 0 ? `?${params}` : ""}`;
   params.set("confirm", id);
   const opening = `${location.pathname}?${params}`;
+  const dialogId = useId();
   const dialog = useRef<HTMLDialogElement>(null);
   const cancel = useRef<HTMLAnchorElement>(null);
   const trigger = useRef<HTMLAnchorElement>(null);
@@ -380,18 +381,18 @@ export function ConfirmAction({
         <dialog
           ref={dialog}
           open
-          aria-labelledby={`${id}-title`}
-          aria-describedby={`${id}-description`}
+          aria-labelledby={`${dialogId}-title`}
+          aria-describedby={`${dialogId}-description`}
           onCancel={(event) => {
             event.preventDefault();
             if (!settling) void navigate(closed, { replace: true, preventScrollReset: true });
           }}
           className="m-auto w-[min(32rem,calc(100vw-2rem))] rounded-lg border border-border bg-surface p-6 text-ink shadow-xl backdrop:bg-black/50"
         >
-          <h2 id={`${id}-title`} className="text-lg font-semibold">
+          <h2 id={`${dialogId}-title`} className="text-lg font-semibold">
             {title}
           </h2>
-          <p id={`${id}-description`} className="mt-2 text-sm text-ink-muted">
+          <p id={`${dialogId}-description`} className="mt-2 text-sm text-ink-muted">
             {description}
           </p>
           <Form method="post" action={closed} className="mt-6 flex flex-wrap justify-end gap-2">

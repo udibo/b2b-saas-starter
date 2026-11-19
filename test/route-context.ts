@@ -13,7 +13,7 @@ export interface ApiCall {
 }
 
 /** The answer a fake API gives one call. */
-export type FakeAnswer = { status: number; body?: unknown };
+export type FakeAnswer = { status: number; body?: unknown; headers?: Record<string, string> };
 
 export const SIGNED_IN: PageSession = {
   isAuthenticated: true,
@@ -47,10 +47,13 @@ export function routeContext(
         headers: request.headers,
       };
       calls.push(call);
-      const { status, body } = answer(call);
+      const { status, body, headers } = answer(call);
       return body === undefined
-        ? new Response(null, { status })
-        : Response.json(body, { status, headers: { "set-cookie": "refreshed=1; Path=/" } });
+        ? new Response(null, { status, headers })
+        : Response.json(body, {
+            status,
+            headers: { "set-cookie": "refreshed=1; Path=/", ...headers },
+          });
     },
   });
   return { context, calls, setCookies };
