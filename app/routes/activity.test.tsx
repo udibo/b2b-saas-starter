@@ -5,12 +5,26 @@ import { describe, expect, it } from "vitest";
 import { errorResponse, renderPage, routeArgs } from "../../test/render.tsx";
 import { pageRequest, routeContext } from "../../test/route-context.ts";
 import { loadErrorCopy } from "../components/load-error.tsx";
-import Activity, { describeEvent, loader } from "./activity.tsx";
+import Activity, { describeEvent, ErrorBoundary as ActivityError, loader } from "./activity.tsx";
+import { ErrorBoundary as MemberAccessError } from "./member-access.tsx";
 import { loader as notFound } from "./not-found.tsx";
+import { ErrorBoundary as ProjectError } from "./project.tsx";
 import { ErrorBoundary } from "./projects.tsx";
+import { ErrorBoundary as SettingsError } from "./settings.tsx";
 
 describe("Activity", () => {
   it("names events by what happened", () => {
+    const changes = [
+      ["admin.organization.delete", "Organization deleted"],
+      ["admin.organization.invitation.created", "Invitation sent"],
+      ["admin.organization.invitation.revoked", "Invitation withdrawn"],
+      ["admin.organization.member.invited", "Member invited"],
+      ["admin.organization.role.create", "Role created"],
+      ["admin.organization.member.revoked", "Member removed"],
+      ["admin.organization.role.update", "Role updated"],
+      ["admin.organization.role.delete", "Role deleted"],
+    ] as const;
+    for (const [event, label] of changes) expect(describeEvent(event)).toBe(label);
     expect(describeEvent("admin.organization.create")).toBe("Organization created");
     expect(describeEvent("admin.organization.update")).toBe("Organization updated");
     expect(describeEvent("admin.organization.member.accepted")).toBe("Member joined");
@@ -44,6 +58,12 @@ describe("Activity", () => {
             organizationId: "org-1",
           },
           {
+            deliveryId: "d1b",
+            type: "admin.organization.update",
+            occurredAt: "2026-10-11T11:00:00.000Z",
+            organizationId: "no-longer-listed",
+          },
+          {
             deliveryId: "d1",
             type: "admin.organization.create",
             occurredAt: "2026-10-10T12:00:00.000Z",
@@ -55,7 +75,11 @@ describe("Activity", () => {
     const items = screen.getAllByRole("listitem");
     expect(items[0]).toHaveTextContent("Organization updated");
     expect(items[0]).toHaveTextContent("Acme ·");
-    expect(items[1]).toHaveTextContent("Organization created");
+    for (const item of items.slice(1)) {
+      const time = item.querySelector("time");
+      expect(time?.parentElement?.textContent).toBe(time?.textContent);
+    }
+    expect(items[2]).toHaveTextContent("Organization created");
   });
 
   it("says activity is not connected, and is empty, until deliveries arrive", async () => {
@@ -66,6 +90,22 @@ describe("Activity", () => {
 });
 
 describe("load errors", () => {
+  it.each([
+    ["activity", ActivityError],
+    ["member access", MemberAccessError],
+    ["project", ProjectError],
+    ["settings", SettingsError],
+  ] as const)("renders the %s route's own missing-page response", (_page, Boundary) => {
+    const Stub = createRoutesStub([
+      { id: "page", path: "/", Component: () => null, ErrorBoundary: Boundary as never },
+    ]);
+    render(
+      <Stub initialEntries={["/"]} hydrationData={{ errors: { page: errorResponse(404) } }} />,
+    );
+    expect(screen.getByRole("heading", { name: "Page not found" })).toBeVisible();
+    expect(screen.getByRole("link", { name: "Go home" })).toHaveAttribute("href", "/");
+  });
+
   it("ends an unknown path in a 404", () => {
     expect(() => notFound()).toThrow(
       expect.objectContaining({ init: expect.objectContaining({ status: 404 }) }),

@@ -36,6 +36,7 @@ describe("projects loader", () => {
       projects: [ROADMAP],
       canCreate: true,
     });
+    expect(allowed.calls[0]?.path).toBe("/api/projects");
     const refused = routeContext(() => ({ status: 403, body: {} }));
     expect(await loader(routeArgs(pageRequest("/app/projects"), refused.context))).toEqual({
       allowed: false,
@@ -59,6 +60,22 @@ describe("Projects page", () => {
       "href",
       "/app/projects/new",
     );
+  });
+
+  it("labels a cross-organization listing and leaves unknown organization names empty", () => {
+    renderPage(
+      Projects,
+      {
+        loaderData: {
+          allowed: true,
+          projects: [{ ...ROADMAP, organizationId: "missing" }],
+          canCreate: false,
+        },
+      },
+      { workspace: { ...WORKSPACE, activeOrganization: null } },
+    );
+    expect(screen.getByText("Every organization you belong to")).toBeVisible();
+    expect(screen.getByRole("listitem").textContent).toBe("Roadmap");
   });
 
   it("shows read-only projects with no New project", async () => {
@@ -105,12 +122,20 @@ describe("new project action", () => {
       body: { project: { id: "p9" } },
     }));
     const response = (await action(routeArgs(post(" Launch "), context))) as Response;
-    expect(calls[0]?.body).toEqual({ name: "Launch" });
+    expect(calls[0]).toMatchObject({
+      method: "POST",
+      path: "/api/projects",
+      body: { name: "Launch" },
+    });
     expect(response.headers.get("location")).toBe("/app/projects/p9");
   });
 
   it("words each refusal the API can give", async () => {
     const answers = [
+      [
+        { status: 400, body: { code: "invalid_project_name", reason: "missing" } },
+        { fieldError: "Enter a project name." },
+      ],
       [
         { status: 400, body: { code: "invalid_project_name", reason: "too_long" } },
         { fieldError: "Use a name of 100 characters or fewer." },
@@ -137,12 +162,31 @@ describe("new project action", () => {
     ).toEqual({
       canCreate: true,
     });
+    expect(allowed.calls[0]).toMatchObject({ method: "GET", path: "/api/projects" });
     const refused = routeContext(() => ({ status: 403, body: {} }));
     expect(
       await newProjectLoader(routeArgs(pageRequest("/app/projects/new"), refused.context)),
     ).toEqual({
       canCreate: false,
     });
+  });
+
+  it("asks someone acting in no organization to choose one before creating a project", () => {
+    renderPage(
+      ProjectNew,
+      { loaderData: { canCreate: false } },
+      { workspace: { ...WORKSPACE, activeOrganization: null } },
+    );
+    expect(screen.getByText("Choose an organization first")).toBeVisible();
+    expect(screen.getByText("Choose an organization to work in first.")).toBeVisible();
+  });
+
+  it("opens a blank project form before its first submission", () => {
+    renderPage(ProjectNew, { loaderData: { canCreate: true } });
+    expect(screen.getByRole("textbox", { name: "Project name" })).not.toHaveAttribute(
+      "aria-invalid",
+    );
+    expect(screen.getByRole("button", { name: "Create project" })).toBeEnabled();
   });
 
   it("shows no form to an account that may not create a project, saying who can", async () => {
@@ -220,6 +264,20 @@ describe("project page", () => {
     );
     expect(screen.getByRole("link", { name: "Cancel" })).toHaveAttribute("href", "/app/page");
     expect(screen.getByRole("button", { name: "Archive" })).toHaveAttribute("value", "archive");
+  });
+
+  it("names the project's own organization when it differs from the active one", () => {
+    renderPage(Project, { loaderData: { project: SHIPPED, canArchive: false } });
+    expect(screen.getByText("Initech")).toBeVisible();
+    expect(screen.queryByText("Acme")).toBeNull();
+  });
+
+  it("renders a visible project without an organization name when the workspace list is stale", () => {
+    renderPage(Project, {
+      loaderData: { project: { ...ROADMAP, organizationId: "missing" }, canArchive: false },
+    });
+    expect(screen.getByRole("heading", { name: "Roadmap" })).toBeVisible();
+    expect(screen.queryByText("Acme")).toBeNull();
   });
 
   it("offers no Archive when the live check refused it", async () => {

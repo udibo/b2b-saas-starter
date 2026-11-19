@@ -3,6 +3,16 @@ import { isRouteErrorResponse, useLocation, useRevalidator } from "react-router"
 
 import { SUPPORT_EMAIL } from "../brand.ts";
 
+/** The wait a refused request tells the person: whole seconds for a `Retry-After` of 1 to 3600 seconds, else "shortly". */
+export function rateLimitedMessage(retryAfter: string | null | undefined): string {
+  const seconds =
+    retryAfter !== null && retryAfter !== undefined && /^\d+$/.test(retryAfter.trim())
+      ? Number(retryAfter.trim())
+      : 0;
+  if (seconds < 1 || seconds > 3600) return "Too many requests right now. Try again shortly.";
+  return `Too many requests right now. Try again in ${seconds} ${seconds === 1 ? "second" : "seconds"}.`;
+}
+
 /** What a page says when it could not load, by the status that stopped it. */
 export function loadErrorCopy(error: unknown): { title: string; detail: string } {
   const status = isRouteErrorResponse(error) ? error.status : null;
@@ -20,6 +30,17 @@ export function loadErrorCopy(error: unknown): { title: string; detail: string }
   }
   if (status === 403) {
     return { title: "Not available", detail: "Your account can't open this page." };
+  }
+  if (status === 429) {
+    const data: unknown = isRouteErrorResponse(error) ? error.data : null;
+    const retryAfter =
+      typeof data === "object" &&
+      data !== null &&
+      "retryAfter" in data &&
+      typeof data.retryAfter === "string"
+        ? data.retryAfter
+        : null;
+    return { title: "Please wait a moment", detail: rateLimitedMessage(retryAfter) };
   }
   return {
     title: "Something went wrong",

@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest";
 
 import { errorResponse } from "../../test/render.tsx";
 import { APP_NAME, TAGLINE } from "../brand.ts";
+import { Logo } from "../components/logo.tsx";
 import { ErrorBoundary as RootErrorBoundary } from "../root.tsx";
 import { meta as activity } from "./activity.tsx";
 import { meta as home } from "./home.tsx";
@@ -19,6 +20,12 @@ import { meta as settings } from "./settings.tsx";
 import { meta as workspace } from "./workspace.tsx";
 
 describe("page titles", () => {
+  it("renders the configured starter name next to the decorative mark", () => {
+    render(<Logo />);
+    const mark = screen.getByText(APP_NAME);
+    expect(mark.querySelector("svg")).toHaveAttribute("aria-hidden", "true");
+  });
+
   it("names each page, then the product", () => {
     const titles = [
       activity,

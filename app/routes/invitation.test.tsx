@@ -24,6 +24,10 @@ async function thrown(promise: Promise<unknown>): Promise<Response> {
 }
 
 describe("ownPath", () => {
+  it("drops a return URL that cannot be parsed", () => {
+    expect(ownPath("http://", ORIGIN)).toBeNull();
+  });
+
   it("keeps a path on this origin, with its query", () => {
     expect(ownPath("/app/projects?x=1", ORIGIN)).toBe("/app/projects?x=1");
     expect(ownPath(`${ORIGIN}/app`, ORIGIN)).toBe("/app");
@@ -75,6 +79,26 @@ describe("invitation loader", () => {
         )
       ).headers.get("location"),
     ).toBe("/app/settings");
+  });
+
+  it.each([
+    OFFER.slice(1),
+    OFFER + "0",
+    "x" + OFFER,
+    OFFER + "x",
+    OFFER.replace("4a52", "4a5z"),
+    OFFER.replace("-1c4c-", "-1c4-"),
+  ])("rejects an incomplete or malformed offer id %s before querying offers", async (id) => {
+    const { context, calls } = routeContext(() => ({ status: 200 }));
+    expect(
+      await loader(routeArgs(pageRequest("/invitation?organization-invite=" + id), context)),
+    ).toEqual({
+      offerId: null,
+      outcome: "invalid",
+      continueTo: null,
+      listing: null,
+    });
+    expect(calls).toEqual([]);
   });
 
   it("shows an outcome word to anyone, with no session", async () => {
@@ -155,6 +179,24 @@ describe("invitation action", () => {
     expect(calls[1]?.path).toBe(`/api/offers/${OFFER}/accept`);
   });
 
+  it("shows the reported outcome and links to an organization only for a confirmed membership", async () => {
+    for (const [body, outcome] of [
+      [{ status: "accepted" }, "accepted"],
+      [{ status: "expired", membership: { organizationId: "org-9" } }, "expired"],
+    ] as const) {
+      const { context } = routeContext((call) =>
+        call.method === "POST" ? { status: 200, body } : { status: 200, body: LISTING },
+      );
+      expect(await action(routeArgs(accept(OFFER), context))).toEqual({ outcome });
+    }
+    const { context } = routeContext((call) =>
+      call.method === "POST" ? { status: 200 } : { status: 200, body: LISTING },
+    );
+    expect(await action(routeArgs(accept(OFFER), context))).toEqual({
+      error: "Could not accept this invitation. Please try again.",
+    });
+  });
+
   it("hands back the tenant's own outcome word untouched", async () => {
     for (const status of ["expired", "wrong-account", "invalid"]) {
       const { context } = routeContext((call) =>
@@ -162,6 +204,22 @@ describe("invitation action", () => {
       );
       expect(await action(routeArgs(accept(OFFER), context))).toEqual({ outcome: status });
     }
+  });
+
+  it("asks for sign-in when the acceptance session ended and a retry for an unexpected status", async () => {
+    const signedOut = routeContext((call) =>
+      call.method === "POST" ? { status: 401, body: {} } : { status: 200, body: LISTING },
+    );
+    const redirect = await thrown(action(routeArgs(accept(OFFER), signedOut.context)));
+    expect(redirect.headers.get("location")).toContain("/auth/login?");
+    const unavailable = routeContext((call) =>
+      call.method === "POST"
+        ? { status: 503, body: { status: "accepted" } }
+        : { status: 200, body: LISTING },
+    );
+    expect(await action(routeArgs(accept(OFFER), unavailable.context))).toEqual({
+      error: "Could not accept this invitation. Please try again.",
+    });
   });
 
   it("asks to try again when the answer is not an outcome", async () => {
@@ -191,6 +249,51 @@ describe("Invitation page", () => {
     ]);
     render(<Stub initialEntries={["/invitation"]} />);
   }
+
+  it.each([
+    ["accepted", "You're a member now. Continue to your team's workspace.", "border-ok"],
+    [
+      "invalid",
+      "This invitation is no longer available. It may have been used or withdrawn.",
+      "border-border",
+    ],
+    [
+      "wrong-account",
+      "Sign in with the invited email address and verify it, then open this link again.",
+      "border-border",
+    ],
+  ])("announces the %s outcome and returns to the workspace", (outcome, message, tone) => {
+    renderInvitation({ offerId: null, outcome, continueTo: null, listing: null });
+    expect(screen.getByText(message)).toHaveClass(tone);
+    expect(screen.getByRole("link", { name: "Go to your workspace" })).toHaveAttribute(
+      "href",
+      "/app",
+    );
+  });
+
+  it("shows the pending offer and the action error without a missing-offer or verification notice", () => {
+    renderInvitation(
+      { offerId: OFFER, outcome: null, continueTo: null, listing: LISTING },
+      { error: "Please try again." },
+    );
+    expect(screen.getByText("Acme")).toBeVisible();
+    expect(screen.getByText("Acme").parentElement?.textContent).toBe("Acme · Member");
+    expect(screen.getByText("Please try again.")).toBeVisible();
+    expect(screen.queryByText(/not available for your account/)).toBeNull();
+    expect(screen.queryByText(/Verify /)).toBeNull();
+    expect(screen.queryByText("No invitations waiting")).toBeNull();
+  });
+
+  it("keeps a different pending offer available when the linked one is missing", () => {
+    renderInvitation({
+      offerId: "8d0e1a1e-0000-4000-8000-000000000000",
+      outcome: null,
+      continueTo: null,
+      listing: LISTING,
+    });
+    expect(screen.getByText(/not available for your account/)).toBeVisible();
+    expect(screen.getByRole("button", { name: "Accept invitation" })).toHaveValue(OFFER);
+  });
 
   it("offers each waiting invitation", async () => {
     renderInvitation({ offerId: OFFER, outcome: null, continueTo: null, listing: LISTING });

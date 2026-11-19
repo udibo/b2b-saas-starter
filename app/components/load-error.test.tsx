@@ -1,9 +1,9 @@
-import { render, screen } from "@testing-library/react";
-import { createRoutesStub } from "react-router";
-import { describe, expect, it } from "vitest";
+import { fireEvent, render, screen } from "@testing-library/react";
+import { createRoutesStub, data, useRouteError } from "react-router";
+import { describe, expect, it, vi } from "vitest";
 
 import { errorResponse } from "../../test/render.tsx";
-import { LoadError } from "./load-error.tsx";
+import { LoadError, loadErrorCopy, rateLimitedMessage } from "./load-error.tsx";
 
 function retryHref(path: string): string | null {
   const Stub = createRoutesStub([
@@ -37,5 +37,72 @@ describe("LoadError", () => {
       "href",
       `/auth/login?return_to=${encodeURIComponent("/evil.example/notes?view=all")}`,
     );
+  });
+
+  it.each([
+    ["30", "Too many requests right now. Try again in 30 seconds."],
+    ["1", "Too many requests right now. Try again in 1 second."],
+    [" 45 ", "Too many requests right now. Try again in 45 seconds."],
+    ["0", "Too many requests right now. Try again shortly."],
+    ["Wed, 21 Oct 2026 07:28:00 GMT", "Too many requests right now. Try again shortly."],
+    ["3600", "Too many requests right now. Try again in 3600 seconds."],
+    ["3601", "Too many requests right now. Try again shortly."],
+    ["99999999999999999999", "Too many requests right now. Try again shortly."],
+    ["-5", "Too many requests right now. Try again shortly."],
+    ["1.5", "Too many requests right now. Try again shortly."],
+    ["", "Too many requests right now. Try again shortly."],
+    [null, "Too many requests right now. Try again shortly."],
+    [undefined, "Too many requests right now. Try again shortly."],
+  ])("tells a person refused with Retry-After %j when to come back", (retryAfter, message) => {
+    expect(rateLimitedMessage(retryAfter)).toBe(message);
+  });
+
+  it("says a refused page is rate limited rather than broken, with the wait the API gave", () => {
+    expect(loadErrorCopy(errorResponse(429, { retryAfter: "12" }))).toEqual({
+      title: "Please wait a moment",
+      detail: "Too many requests right now. Try again in 12 seconds.",
+    });
+    expect(loadErrorCopy(errorResponse(429)).detail).toBe(
+      "Too many requests right now. Try again shortly.",
+    );
+    expect(loadErrorCopy(errorResponse(429, { retryAfter: 12 })).detail).toBe(
+      "Too many requests right now. Try again shortly.",
+    );
+  });
+
+  it("says to try again shortly when a 429's payload is not an object", () => {
+    expect(loadErrorCopy(errorResponse(429, "slow down")).detail).toBe(
+      "Too many requests right now. Try again shortly.",
+    );
+  });
+
+  it("offers Try again on a 429 but spends no check until the person clicks it", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const loader = vi.fn<() => never>(() => {
+        throw data({ retryAfter: "2" }, { status: 429 });
+      });
+      const Stub = createRoutesStub([
+        {
+          path: "*",
+          loader,
+          Component: () => null,
+          HydrateFallback: () => null,
+          ErrorBoundary: () => <LoadError error={useRouteError()} />,
+        },
+      ]);
+      render(<Stub initialEntries={["/app/projects"]} />);
+      const retry = await screen.findByRole("link", { name: "Try again" });
+      expect(
+        screen.getByText("Too many requests right now. Try again in 2 seconds."),
+      ).toBeVisible();
+      expect(loader).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(loader).toHaveBeenCalledTimes(1);
+      fireEvent.click(retry);
+      await vi.waitFor(() => expect(loader).toHaveBeenCalledTimes(2));
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

@@ -56,7 +56,9 @@ export async function loader({
 
 export default function Activity({ loaderData }: Route.ComponentProps): ReactNode {
   const workspace = useWorkspace();
-  const names = new Map(workspace.organizations.map(({ id, name }) => [id, name]));
+  const organizationLabels = new Map(
+    workspace.organizations.map(({ id, name }) => [id, `${name} · `]),
+  );
   const { activity, webhooksConnected } = loaderData;
   return (
     <>
@@ -78,7 +80,7 @@ export default function Activity({ loaderData }: Route.ComponentProps): ReactNod
             <li key={entry.deliveryId} className="flex flex-wrap justify-between gap-2 p-4">
               <span className="font-medium">{describeEvent(entry.type)}</span>
               <span className="text-sm text-ink-muted">
-                {entry.organizationId ? `${names.get(entry.organizationId) ?? ""} · ` : ""}
+                {entry.organizationId && organizationLabels.get(entry.organizationId)}
                 <time dateTime={entry.occurredAt}>{new Date(entry.occurredAt).toUTCString()}</time>
               </span>
             </li>

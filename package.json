@@ -15,12 +15,13 @@
     "check": "pnpm lint && oxfmt --check && pnpm typecheck",
     "test": "vitest run",
     "db:generate": "drizzle-kit generate",
+    "postdb:generate": "oxfmt server/db/migrations",
     "db:migrate": "node --env-file-if-exists=.env server/db/migrate.ts"
   },
   "dependencies": {
     "@hono/node-server": "2.1.5",
     "@react-router/node": "8.4.0",
-    "@udibo/oauth2": "^0.52.0",
+    "@udibo/oauth2": "^0.54.0",
     "drizzle-orm": "1.0.0-rc.4",
     "hono": "4.13.13",
     "isbot": "5.2.2",

@@ -22,6 +22,12 @@ replace the sample projects with your product's data.
   `permissions` claim the session's token carries for the organization it acts
   in. Archiving a project asks your tenant live (`POST /api/check`), so a role
   granted a moment ago already counts.
+- **A refused check is "not yet", not an error.** If your tenant answers the live
+  check with `429`, the app answers `429` too with the tenant's `Retry-After` and
+  grants nothing. It never retries for you. A rate limit clears after the
+  seconds `Retry-After` names, and a monthly or daily usage limit on hosted
+  checks sets `Retry-After` to the reset itself, so a client should wait that
+  long and not retry in a loop. Any other answer but `200` is still a `502`.
 - **Each organization's data kept apart.** A new project goes into the
   organization the credential acts in, never one the request names. A project in
   an organization the person does not belong to answers `404`, exactly like one
@@ -129,8 +135,9 @@ pnpm dev                # http://localhost:8007
 | `APP_ENV`              | Optional. Exactly `development` lets `UDIBO_WEBHOOK_SECRET` be absent, and every delivery is refused |
 | `PORT`                 | Optional. Where the server listens; `8007` by default                                                |
 
-Every required value is checked at startup, and a missing one stops the boot
-with its name. Generate a session secret with
+Startup lists missing or malformed settings. Use HTTPS for both `APP_ORIGIN`
+and `UDIBO_ISSUER`. Local development also accepts HTTP on `localhost`, its
+subdomains, `127.0.0.1` and `[::1]`. Generate a session secret with
 `node -e "console.log(require('node:crypto').randomBytes(32).toString('base64url'))"`.
 To rotate it without signing everyone out, set `SESSION_SECRET=<new>,<old>`:
 new sessions use the first, existing ones still open under the second, and after

@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 
-import { afterAll, describe, expect, inject, it } from "vitest";
+import { afterAll, describe, expect, inject, it, vi } from "vitest";
 
 import { connect } from "../db/client.ts";
 import type { SignedDelivery } from "../webhook.ts";
@@ -78,6 +78,9 @@ describe("activityStore", () => {
     await activity.record(recorded);
     await activity.record(delivery(theirs));
     await activity.record(delivery(null));
+    const unrelated = delivery(mine);
+    unrelated.event.data.target.type = "user";
+    await activity.record(unrelated);
     expect(await activity.forOrganizations([mine])).toEqual([
       {
         deliveryId: recorded.deliveryId,
@@ -88,7 +91,12 @@ describe("activityStore", () => {
         actorId: "user-1",
       },
     ]);
+  });
+
+  it("can return an empty feed without querying PostgreSQL when the reader has no organizations", async () => {
+    using select = vi.spyOn(db, "select");
     expect(await activity.forOrganizations([])).toEqual([]);
+    expect(select).not.toHaveBeenCalled();
   });
 
   it(`returns at most ${FEED_LIMIT} entries`, async () => {

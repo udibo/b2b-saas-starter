@@ -49,6 +49,7 @@ describe("refusedNameProblem", () => {
     expect(refusedNameProblem({ code: "invalid_organization_name", reason: "missing" })).toBe(
       "missing",
     );
+    expect(refusedNameProblem({ code: "invalid_request", reason: "missing" })).toBeNull();
     expect(refusedNameProblem({ code: "invalid_project_name", reason: "other" })).toBeNull();
     expect(refusedNameProblem({ code: "organization_required" })).toBeNull();
     expect(refusedNameProblem(null)).toBeNull();

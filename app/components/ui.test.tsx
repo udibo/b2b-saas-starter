@@ -75,6 +75,33 @@ describe("ConfirmAction", () => {
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
   });
 
+  it("keeps a confirmation's accessible name and description when its query value contains whitespace", async () => {
+    const Stub = createRoutesStub([
+      {
+        path: "/sessions",
+        Component: () => (
+          <ConfirmAction
+            id="revoke-s 2"
+            label="Revoke access"
+            title="Revoke this session?"
+            description="The user will need to sign in again."
+            confirmLabel="Revoke"
+            fields={{ sessionId: "s 2" }}
+          />
+        ),
+      },
+    ]);
+    render(<Stub initialEntries={["/sessions"]} />);
+    const trigger = screen.getByRole("link", { name: "Revoke access" });
+    expect(
+      new URL(trigger.getAttribute("href") ?? "", "http://localhost").searchParams.get("confirm"),
+    ).toBe("revoke-s 2");
+    await userEvent.setup().click(trigger);
+    const dialog = screen.getByRole("dialog");
+    expect(dialog).toHaveAccessibleName("Revoke this session?");
+    expect(dialog).toHaveAccessibleDescription("The user will need to sign in again.");
+  });
+
   it("closes on Cancel, returning focus to its trigger, and posts nothing", async () => {
     const posted: unknown[] = [];
     const Stub = createRoutesStub([
