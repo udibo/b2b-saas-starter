@@ -73,8 +73,8 @@ In your tenant's dashboard (`/identity/{tenantId}`):
 5. **Developers → Webhooks**: register `{APP_ORIGIN}/webhooks/udibo` for
    `admin.organization.*` and copy the signing secret. Your tenant cannot reach
    `localhost`; use a tunnel or a deployed preview for this step.
-6. **Settings → Branding → Home URL**: `{APP_ORIGIN}/invitation`, so invitation
-   emails open this app's own landing page. Left blank, they open your tenant's
+6. **Settings → Branding → Organization invitation URL**: `{APP_ORIGIN}/invitation`,
+   so invitation emails open this app's own landing page. Left blank, they open your tenant's
    hosted page instead, which also works.
 
 Then give yourself the write role inside one organization. Start the app (below),

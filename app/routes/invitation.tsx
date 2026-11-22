@@ -1,6 +1,6 @@
 /**
- * The invitation landing your tenant's invitation emails open when its home
- * URL is `{APP_ORIGIN}/invitation`. It decides three things on the server:
+ * The invitation landing your tenant's invitation emails open when its
+ * organization invitation URL is `{APP_ORIGIN}/invitation`. It decides three things on the server:
  *
  * - What the link names. An offer id is a uuid and nothing else; any other
  *   value is the `invalid` outcome and never something to accept, because the
