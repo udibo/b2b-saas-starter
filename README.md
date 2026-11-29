@@ -87,6 +87,21 @@ Creating and archiving projects now succeed in that organization and are refused
 in the other. From then on, an owner or admin grants teammates their roles from
 this app's own **Settings → App access**.
 
+**App access** offers only the tenant-wide roles that confer at least one of
+this app's permission keys, the list in `server/permissions.ts`. The app sends
+those keys as `permission` parameters on
+`GET /api/organizations/{id}/member-roles`. So when other products share your
+tenant, their roles stay out of this app's picker, and a role that bundles
+keys from this app and another product is offered here as well. Add a key to
+that list when the app starts checking it. Settings still reads the unfiltered
+list, so it shows the name of every role a member or an invitation holds,
+including another product's role. The app's own route serves both reads:
+`/api/organizations/{id}/member-roles?scope=app` returns the filtered list,
+and the same path without `scope` returns every role. The list only shapes what the
+picker shows. Your tenant still decides each grant by its own rule: an owner
+or admin may grant any tenant-wide role, including one this picker leaves
+out.
+
 ### Which organization a sign-in acts in
 
 **Sign in** names no organization, so your tenant settles one while the person

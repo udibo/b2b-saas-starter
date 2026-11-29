@@ -68,7 +68,8 @@ function organizationApi(overrides: (call: ApiCall) => FakeAnswer | undefined = 
     if (call.path.endsWith("/members")) return { status: 200, body: { members: MEMBERS } };
     if (call.path.endsWith("/invitations"))
       return { status: 200, body: { invitations: INVITATIONS } };
-    if (call.path.endsWith("/member-roles")) return { status: 200, body: { roles: ROLE_OPTIONS } };
+    if (call.path.endsWith("/member-roles") || call.path.endsWith("/member-roles?scope=app"))
+      return { status: 200, body: { roles: ROLE_OPTIONS } };
     return { status: 500, body: {} };
   });
 }
@@ -846,7 +847,7 @@ describe("member access", () => {
             organizations: [{ id: "org-1", name: "Acme", roles: ["member", "admin"] }],
           },
         };
-      if (call.path.endsWith("/member-roles"))
+      if (call.path.endsWith("/member-roles?scope=app"))
         return {
           status: 200,
           body: {
@@ -889,6 +890,10 @@ describe("member access", () => {
     expect(calls.map((call) => call.path)).toContain(
       "/api/organizations/org-1/members/user-2/roles",
     );
+    expect(
+      calls.map((call) => call.path),
+      "the picker asks for this app's roles only",
+    ).toContain("/api/organizations/org-1/member-roles?scope=app");
   });
 
   it("tells a member who manages nothing here so, without asking for the roles", async () => {

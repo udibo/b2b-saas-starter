@@ -201,9 +201,15 @@ export interface TenantApi {
     userId: string,
     role: string,
   ): Promise<TenantResult<void>>;
+  /**
+   * The roles a manager may offer here, narrowed to those conferring one of
+   * `permissions`; with no keys, every one (the tenant reads an absent filter as
+   * none, and refuses an empty key).
+   */
   memberRoleOptions(
     authorization: string,
     organizationId: string,
+    permissions: readonly string[],
   ): Promise<TenantResult<RoleOption[]>>;
   memberAppRoles(
     authorization: string,
@@ -365,8 +371,11 @@ export function createTenantApi(issuer: string): TenantApi {
         organization(organizationId, `/members/${segment(userId)}/${segment(role)}`),
         authorization,
       ),
-    memberRoleOptions: (authorization, organizationId) =>
-      answered("GET", organization(organizationId, "/member-roles"), authorization),
+    memberRoleOptions: (authorization, organizationId, permissions) => {
+      const query = new URLSearchParams(permissions.map((key) => ["permission", key]));
+      const search = query.size > 0 ? `?${query}` : "";
+      return answered("GET", organization(organizationId, `/member-roles${search}`), authorization);
+    },
     memberAppRoles: (authorization, organizationId, userId) =>
       answered(
         "GET",

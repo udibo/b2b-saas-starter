@@ -32,6 +32,7 @@ import type { NameProblem } from "../app/names.ts";
 import type { ActivityStore } from "./data/activity.ts";
 import type { Project, ProjectStore } from "./data/projects.ts";
 import type { Auth, ProtectedEnv, TenantUser } from "./oauth2.ts";
+import { APP_PERMISSIONS, PROJECTS_ARCHIVE, PROJECTS_READ, PROJECTS_WRITE } from "./permissions.ts";
 import { TenantApiError, TenantCheckRefusedError } from "./tenant-api.ts";
 import type { Membership, TenantApi, TenantRefusal } from "./tenant-api.ts";
 
@@ -70,7 +71,7 @@ function textField(body: unknown, field: string): string {
 function createsProjects(user: TenantUser | undefined): user is TenantUser & {
   organizationId: string;
 } {
-  return user?.organizationId !== undefined && user.permissions.includes("projects:write");
+  return user?.organizationId !== undefined && user.permissions.includes(PROJECTS_WRITE);
 }
 
 /** The `/api` routes; mount them at `/api`. */
@@ -229,8 +230,15 @@ export function createApi(deps: ApiDependencies): Hono<ProtectedEnv> {
     return result.ok ? c.body(null, 204) : refused(c, result.refusal);
   });
 
+  // `?scope=app` is the App access picker: only the roles conferring this app's
+  // keys. Without it, the whole vocabulary, which Settings needs to name every
+  // role a member or an invitation holds, another product's included.
   app.get("/organizations/:organizationId/member-roles", async (c) => {
-    const result = await tenant.memberRoleOptions(authorization(c), c.req.param("organizationId"));
+    const result = await tenant.memberRoleOptions(
+      authorization(c),
+      c.req.param("organizationId"),
+      c.req.query("scope") === "app" ? APP_PERMISSIONS : [],
+    );
     return result.ok ? c.json({ roles: result.value }) : refused(c, result.refusal);
   });
 
@@ -310,7 +318,7 @@ export function createApi(deps: ApiDependencies): Hono<ProtectedEnv> {
 
   app.get("/projects", async (c) => {
     const user = caller(c);
-    if (!user?.permissions.includes("projects:read")) {
+    if (!user?.permissions.includes(PROJECTS_READ)) {
       return c.json(
         {
           error: "forbidden",
@@ -365,7 +373,7 @@ export function createApi(deps: ApiDependencies): Hono<ProtectedEnv> {
   });
 
   app.get("/projects/:projectId", async (c) => {
-    if (!caller(c)?.permissions.includes("projects:read")) {
+    if (!caller(c)?.permissions.includes(PROJECTS_READ)) {
       return c.json(
         { error: "forbidden", code: "project_read_forbidden", detail: "Cannot read projects." },
         403,
@@ -373,27 +381,27 @@ export function createApi(deps: ApiDependencies): Hono<ProtectedEnv> {
     }
     const visible = await visibleProject(c);
     if (!visible) return notFound(c, "No such project.");
-    const access = await tenant.check(authorization(c), ["projects:read", "projects:archive"], {
+    const access = await tenant.check(authorization(c), [PROJECTS_READ, PROJECTS_ARCHIVE], {
       type: "organization",
       id: visible.project.organizationId,
     });
-    if (!access["projects:read"]) {
+    if (!access[PROJECTS_READ]) {
       return c.json(
         { error: "forbidden", code: "project_read_forbidden", detail: "Cannot read this project." },
         403,
       );
     }
-    return c.json({ project: visible.project, canArchive: access["projects:archive"] === true });
+    return c.json({ project: visible.project, canArchive: access[PROJECTS_ARCHIVE] === true });
   });
 
   app.post("/projects/:projectId/archive", async (c) => {
     const visible = await visibleProject(c);
     if (!visible) return notFound(c, "No such project.");
-    const results = await tenant.check(authorization(c), ["projects:archive"], {
+    const results = await tenant.check(authorization(c), [PROJECTS_ARCHIVE], {
       type: "organization",
       id: visible.project.organizationId,
     });
-    if (!results["projects:archive"]) {
+    if (!results[PROJECTS_ARCHIVE]) {
       return c.json(
         {
           error: "forbidden",

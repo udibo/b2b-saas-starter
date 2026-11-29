@@ -194,6 +194,15 @@ const relays: RelayCase[] = [
   },
   {
     method: "GET",
+    path: "/organizations/acme/member-roles?scope=app",
+    tenantPath:
+      "/organizations/acme/member-roles?permission=projects%3Aread&permission=projects%3Awrite&permission=projects%3Aarchive",
+    reply: [role],
+    status: 200,
+    answer: { roles: [role] },
+  },
+  {
+    method: "GET",
     path: "/organizations/acme/members/someone/roles",
     reply: [heldRole],
     status: 200,
