@@ -68,6 +68,20 @@ describe("createTenantApi", () => {
     ]);
   });
 
+  it("asks for the roles conferring the keys it is handed, each one its own encoded permission parameter", async () => {
+    await tenant.memberRoleOptions(AUTHORIZATION, ORGANIZATION, ["projects:read", "a&b=c"]);
+    expect(received.map(({ method, target }) => `${method} ${target}`)).toEqual([
+      `GET ${ORGANIZATION_PATH}/member-roles?permission=projects%3Aread&permission=a%26b%3Dc`,
+    ]);
+  });
+
+  it("asks for every role, with no empty permission parameter, when it is handed no keys", async () => {
+    await tenant.memberRoleOptions(AUTHORIZATION, ORGANIZATION, []);
+    expect(received.map(({ method, target }) => `${method} ${target}`)).toEqual([
+      `GET ${ORGANIZATION_PATH}/member-roles`,
+    ]);
+  });
+
   it("sends a granted role's id in the body as it was handed, unencoded", async () => {
     await tenant.grantMemberRole(AUTHORIZATION, ORGANIZATION, USER, ROLE_ID);
     expect(received.map(({ body }) => JSON.parse(body) as unknown)).toEqual([{ roleId: ROLE_ID }]);

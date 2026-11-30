@@ -67,7 +67,7 @@ export async function loader({
   const [members, held, options] = await Promise.all([
     callApi<{ members: { userId: string; name: string }[] }>(request, context, `${base}/members`),
     callApi<{ roles: HeldRole[] }>(request, context, `${base}/members/${member}/roles`),
-    callApi<{ roles: RoleOption[] }>(request, context, `${base}/member-roles`),
+    callApi<{ roles: RoleOption[] }>(request, context, `${base}/member-roles?scope=app`),
   ]);
   const roster = expectOk(request, members).members;
   const heldRoles = expectOk(request, held).roles;
