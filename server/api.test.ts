@@ -270,7 +270,10 @@ describe("the workspace organization API", () => {
     replies.push(
       Response.json(acceptedOffer),
       Response.json({
-        memberships: [{ org_id: org }, { org_id: "another-workspace" }],
+        memberships: [
+          { org_id: org, roles: ["member"] },
+          { org_id: "another-workspace", roles: ["member"] },
+        ],
         cursor: null,
       }),
       Response.json({ results: { "projects:archive": true } }),
@@ -323,21 +326,34 @@ describe("the workspace organization API", () => {
   it("lists memberships across cursor pages and names the current organization", async () => {
     const membership = { org_id: "acme", org_slug: "acme-co", name: "Acme", roles: ["owner"] };
     replies.push(
-      Response.json({ memberships: [membership], cursor: "page two" }),
-      Response.json({ memberships: [{ ...membership, org_id: "other" }], cursor: null }),
+      Response.json({ memberships: [{ ...membership, org_id: "other" }], cursor: "page two" }),
+      Response.json({ memberships: [membership], cursor: null }),
     );
     const result = await request("GET", "/organizations");
     expect(await result.json()).toEqual({
       activeOrganizationId: "acme",
       organizations: [
-        { id: "acme", slug: "acme-co", name: "Acme", roles: ["owner"] },
         { id: "other", slug: "acme-co", name: "Acme", roles: ["owner"] },
+        { id: "acme", slug: "acme-co", name: "Acme", roles: ["owner"] },
       ],
     });
     expect(tenantRequests.map((r) => r.target)).toEqual([
       "/api/memberships",
       "/api/memberships?cursor=page+two",
     ]);
+  });
+
+  it("keeps the active organization empty when introspection has no subject", async () => {
+    delete claims.sub;
+    replies.push(
+      Response.json({
+        memberships: [{ org_id: "acme", org_slug: "acme", name: "Acme", roles: ["member"] }],
+        cursor: null,
+      }),
+    );
+    const result = await request("GET", "/organizations");
+    expect(result.status).toBe(200);
+    expect((await result.json()).activeOrganizationId).toBeNull();
   });
 
   it("removes only the named member's grants, strongest first, and stops on refusal", async () => {
@@ -545,6 +561,51 @@ describe("the workspace's projects", () => {
     return { org_id: id, org_slug: "slug", name: "Name", roles: ["member"] };
   }
 
+  it("offers sign-in for a withheld membership and excludes its projects and activity", async () => {
+    const id = randomUUID();
+    claims.org_id = id;
+    const project = await projects.create(id, "Requires MFA");
+    claims.permissions = ["projects:read", "projects:write", "projects:archive"];
+    const memberships = {
+      memberships: [
+        { org_id: id, org_slug: "restricted", name: "Restricted", step_up_required: true },
+      ],
+      cursor: null,
+    };
+    const get = async (path: string) => {
+      replies.push(Response.json(memberships));
+      return await request("GET", path);
+    };
+    expect(await (await get("/organizations")).json()).toEqual({
+      activeOrganizationId: null,
+      organizations: [
+        { id, slug: "restricted", name: "Restricted", roles: [], stepUpRequired: true },
+      ],
+    });
+    expect(await (await get("/projects")).json()).toEqual({
+      projects: [],
+      organizationId: null,
+      canCreate: false,
+    });
+    expect((await get(`/projects/${project.id}`)).status).toBe(404);
+  });
+
+  it("requires usable membership roles before exposing a project", async () => {
+    const id = randomUUID();
+    const project = await projects.create(id, "Member project");
+    claims.org_id = id;
+    claims.permissions = ["projects:read"];
+    for (const standing of [{}, { step_up_required: true, roles: ["owner"] }]) {
+      replies.push(
+        Response.json({
+          memberships: [{ org_id: id, org_slug: "acme", name: "Acme", ...standing }],
+          cursor: null,
+        }),
+      );
+      expect((await request("GET", "/projects/" + project.id)).status).toBe(404);
+    }
+  });
+
   it("creates under the credential’s organization, filters lists by it and lists all memberships without an active organization", async () => {
     const active = randomUUID();
     const other = randomUUID();
@@ -719,7 +780,7 @@ describe("the workspace API’s tenant errors and paging", () => {
     const project = await projects.create(org, "Roadmap");
     for (const seconds of ["1", "123456789", "1234567890", null]) {
       replies.push(
-        Response.json({ memberships: [{ org_id: org }], cursor: null }),
+        Response.json({ memberships: [{ org_id: org, roles: ["member"] }], cursor: null }),
         new Response(null, {
           status: 429,
           headers: seconds ? { "retry-after": seconds } : undefined,
@@ -736,7 +797,7 @@ describe("the workspace API’s tenant errors and paging", () => {
       ]);
     }
     replies.push(
-      Response.json({ memberships: [{ org_id: org }], cursor: null }),
+      Response.json({ memberships: [{ org_id: org, roles: ["member"] }], cursor: null }),
       new Response(null, { status: 500 }),
     );
     const failed = await request("POST", "/projects/" + project.id + "/archive");
@@ -804,6 +865,21 @@ describe("the workspace API’s tenant errors and paging", () => {
         },
       ]);
     }
+    replies.push(
+      Response.json({
+        memberships: [
+          {
+            org_id: organizationId,
+            name: "Workspace",
+            org_slug: "workspace",
+            step_up_required: true,
+          },
+        ],
+        cursor: null,
+      }),
+    );
+    const withheld = await request("GET", "/activity");
+    expect((await withheld.json()).activity).toEqual([]);
   });
 
   it("reports an empty activity feed when the caller has no memberships", async () => {

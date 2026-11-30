@@ -16,6 +16,7 @@ export interface WorkspaceOrganization {
   slug: string;
   name: string;
   roles: string[];
+  stepUpRequired?: boolean;
 }
 
 /** What every page inside the workspace can read about who is signed in and where. */
@@ -36,8 +37,10 @@ export function useWorkspace(): WorkspaceData {
 }
 
 /** The link that signs in again, acting in `organization`, and lands on `returnTo`. */
-export function actInHref(organization: string, returnTo = "/app/projects"): string {
-  return `/auth/login?${new URLSearchParams({ organization, return_to: returnTo })}`;
+export function actInHref(organization: string, returnTo = "/app/projects", fresh = false): string {
+  const params = new URLSearchParams({ organization, return_to: returnTo });
+  if (fresh) params.set("prompt", "login");
+  return `/auth/login?${params}`;
 }
 
 export function meta(): Route.MetaDescriptors {
@@ -108,11 +111,12 @@ function OrganizationSwitcher({ data }: { data: WorkspaceData }): ReactNode {
           return (
             <li key={organization.id}>
               <a
-                href={actInHref(organization.slug)}
+                href={actInHref(organization.slug, "/app/projects", organization.stepUpRequired)}
                 aria-current={active ? "true" : undefined}
                 className={`block rounded-md px-3 py-2 text-sm ${active ? "bg-canvas font-semibold" : "hover:bg-canvas"}`}
               >
                 {organization.name}
+                {organization.stepUpRequired ? " (sign in again)" : ""}
               </a>
             </li>
           );
