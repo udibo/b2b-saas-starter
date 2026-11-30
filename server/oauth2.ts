@@ -63,7 +63,8 @@ function string(claim: unknown): string | undefined {
  * `db`. Introspection is one round trip per API request; cache it or validate
  * the tenant's JWTs locally if that cost matters to you.
  *
- * `organization` is the one authorize parameter a sign-in link may choose:
+ * A sign-in link may name the organization and request fresh MFA with
+ * `prompt=login`. For example,
  * `/auth/login?organization=acme` mints a credential for that organization
  * without leaving this origin. The tenant resolves it against the person's own
  * memberships and refuses one they cannot act in, which lands back on the
@@ -108,12 +109,14 @@ export function createAuth(config: Config, db: Database): Auth {
       secure: config.appOrigin.startsWith("https:"),
     }),
     defaultReturnTo: "/app",
-    forwardedParams: ["organization"],
+    forwardedParams: ["organization", "prompt"],
     onCallbackError: (c, error) =>
       c.redirect(
         error.error === "invalid_request"
           ? "/?organization-switch=unavailable"
-          : "/?sign-in=failed",
+          : error.error === "login_required"
+            ? "/?sign-in=interactive"
+            : "/?sign-in=failed",
       ),
     scope: "openid profile email",
     resolveUser: async (tokens, idTokenClaims) => {

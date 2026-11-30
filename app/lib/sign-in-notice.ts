@@ -8,6 +8,8 @@ export const SIGN_IN_NOTICES = {
 /** The notice for `?sign-in=failed` or `?organization-switch=unavailable`, or `null`. */
 export function signInNotice(params: URLSearchParams): string | null {
   if (params.get("organization-switch") === "unavailable") return SIGN_IN_NOTICES.unavailable;
+  if (params.get("sign-in") === "interactive")
+    return "Sign in again to finish opening your organization.";
   if (params.get("sign-in") === "failed") return SIGN_IN_NOTICES.failed;
   return null;
 }

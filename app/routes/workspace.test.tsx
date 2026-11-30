@@ -48,6 +48,16 @@ describe("workspace loader", () => {
     ).toMatchObject({ notice: expect.stringContaining("no longer be available") });
   });
 
+  it("explains when silent sign-in needs the person to sign in again", async () => {
+    const { context } = routeContext(() => ({
+      status: 200,
+      body: { organizations: ORGANIZATIONS, activeOrganizationId: null },
+    }));
+    expect(
+      await loader(routeArgs(pageRequest("/app/projects?sign-in=interactive"), context)),
+    ).toMatchObject({ notice: "Sign in again to finish opening your organization." });
+  });
+
   it("reads memberships from the organization API and supplies a name for a profile without one", async () => {
     const { context, calls } = routeContext(
       () => ({ status: 200, body: { organizations: [], activeOrganizationId: null } }),
@@ -130,6 +140,17 @@ describe("Workspace layout", () => {
     expect(screen.getByRole("heading", { name: "Projects page" })).toBeInTheDocument();
   });
 
+  it("offers a fresh organization sign-in for a withheld membership", () => {
+    const organization = { ...WORKSPACE.organizations[0]!, stepUpRequired: true, roles: [] };
+    renderWorkspace({ ...WORKSPACE, organizations: [organization], activeOrganization: null });
+    const link = screen.getByRole("link", { name: organization.name + " (sign in again)" });
+    const target = new URL(link.getAttribute("href")!, "https://app.example.com");
+    expect(target.pathname).toBe("/auth/login");
+    expect(target.searchParams.get("organization")).toBe(organization.slug);
+    expect(target.searchParams.get("prompt")).toBe("login");
+    expect(link).not.toHaveAttribute("aria-current");
+  });
+
   it("keeps every membership available to switch to when none is active", () => {
     renderWorkspace({ ...WORKSPACE, activeOrganization: null });
     const switcher = within(screen.getByRole("navigation", { name: "Organizations" }));
@@ -173,6 +194,11 @@ describe("Workspace layout", () => {
   });
 
   it("builds a sign-in link that acts in an organization and lands where asked", () => {
+    expect(
+      new URL(actInHref("acme", "/app/settings", true), "https://app.example").searchParams.get(
+        "prompt",
+      ),
+    ).toBe("login");
     expect(actInHref("acme")).toBe("/auth/login?organization=acme&return_to=%2Fapp%2Fprojects");
     expect(actInHref("acme", "/app/settings")).toBe(
       `/auth/login?${new URLSearchParams({ organization: "acme", return_to: "/app/settings" })}`,

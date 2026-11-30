@@ -18,7 +18,8 @@ export interface Membership {
   org_id: string;
   org_slug: string;
   name: string;
-  roles: string[];
+  roles?: string[];
+  step_up_required?: boolean;
 }
 
 /** One organization, as the organization API reports it. */

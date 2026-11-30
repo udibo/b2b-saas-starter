@@ -53,7 +53,7 @@ it.each([
   expect(vi.mocked(pendingSignInStorage).mock.lastCall?.[0]).toMatchObject({ secure });
   expect(vi.mocked(HonoBff).mock.lastCall?.[0]).toMatchObject({
     defaultReturnTo: "/app",
-    forwardedParams: ["organization"],
+    forwardedParams: ["organization", "prompt"],
     scope: "openid profile email",
     cookie: { secure, sameSite: "Lax" },
   });
@@ -69,6 +69,8 @@ it("offers the organization-switch recovery only for an invalid request", async 
   );
   const switchError = await callback.request("/invalid_request");
   const signInError = await callback.request("/invalid_grant");
+  const interactive = await callback.request("/login_required");
+  expect(interactive.headers.get("location")).toBe("/?sign-in=interactive");
   expect([switchError.status, switchError.headers.get("location")]).toEqual([
     302,
     "/?organization-switch=unavailable",

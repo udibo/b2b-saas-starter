@@ -168,6 +168,20 @@ instances with the old and the new first entry serve at once, as in a rolling
 deploy, a sign-in that starts on one and finishes on another fails on every
 retry until every instance has the new order.
 
+An organization that requires MFA appears in the switcher with a sign-in link
+when the current token lacks MFA evidence. The tenant withholds its roles and
+returns `step_up_required: true` from `GET /api/memberships`. The starter
+excludes that organization from project and activity reads until sign-in succeeds.
+
+Refreshing a token preserves its original sign-in evidence. If a refresh
+explicitly naming an organization is refused, start an interactive sign-in
+for that organization. A refresh that inherits it can succeed with the
+organization omitted. A silent authorization request (`prompt=none`) can
+answer `login_required` when MFA is owed. To retry a policy write after a
+403 with `reason: "step_up_required"`, send the manager through
+`/auth/login?organization=acme&prompt=login`, then retry with the newly
+issued token. Send the organization id or slug for the policy being changed.
+
 When several instances refresh one session's tokens at the same moment,
 `server/session-store.ts` lets one of them refresh under a Postgres advisory
 lock and hands the others its result, so the session's refresh token is spent

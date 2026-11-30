@@ -116,12 +116,19 @@ export function createApi(deps: ApiDependencies): Hono<ProtectedEnv> {
   const notFound = (c: Context<ProtectedEnv>, detail: string): Response =>
     c.json({ error: "not_found", detail }, 404);
 
+  async function actingMemberships(c: Context<ProtectedEnv>): Promise<Membership[]> {
+    const memberships = await tenant.memberships(authorization(c));
+    return memberships.filter(
+      (membership) => !membership.step_up_required && !!membership.roles?.length,
+    );
+  }
+
   async function visibleProject(
     c: Context<ProtectedEnv>,
   ): Promise<{ project: Project; memberships: Membership[] } | null> {
     const project = await projects.find(c.req.param("projectId") ?? "");
     if (!project) return null;
-    const memberships = await tenant.memberships(authorization(c));
+    const memberships = await actingMemberships(c);
     return memberships.some((membership) => membership.org_id === project.organizationId)
       ? { project, memberships }
       : null;
@@ -134,9 +141,14 @@ export function createApi(deps: ApiDependencies): Hono<ProtectedEnv> {
         id: membership.org_id,
         slug: membership.org_slug,
         name: membership.name,
-        roles: membership.roles,
+        roles: membership.roles ?? [],
+        ...(membership.step_up_required ? { stepUpRequired: true } : {}),
       })),
-      activeOrganizationId: caller(c)?.organizationId ?? null,
+      activeOrganizationId:
+        memberships.find(
+          (membership) =>
+            membership.org_id === caller(c)?.organizationId && !membership.step_up_required,
+        )?.org_id ?? null,
     });
   });
 
@@ -328,7 +340,7 @@ export function createApi(deps: ApiDependencies): Hono<ProtectedEnv> {
         403,
       );
     }
-    const memberships = await tenant.memberships(authorization(c));
+    const memberships = await actingMemberships(c);
     const answering = user.organizationId
       ? memberships.filter((membership) => membership.org_id === user.organizationId)
       : memberships;
@@ -337,8 +349,8 @@ export function createApi(deps: ApiDependencies): Hono<ProtectedEnv> {
     );
     return c.json({
       projects: listed.flat(),
-      organizationId: user.organizationId ?? null,
-      canCreate: createsProjects(user),
+      organizationId: answering.length ? (user.organizationId ?? null) : null,
+      canCreate: answering.length > 0 && createsProjects(user),
     });
   });
 
@@ -415,7 +427,7 @@ export function createApi(deps: ApiDependencies): Hono<ProtectedEnv> {
   });
 
   app.get("/activity", async (c) => {
-    const memberships = await tenant.memberships(authorization(c));
+    const memberships = await actingMemberships(c);
     return c.json({
       webhooksConnected: deps.webhooksConnected,
       activity: await activity.forOrganizations(memberships.map((membership) => membership.org_id)),
