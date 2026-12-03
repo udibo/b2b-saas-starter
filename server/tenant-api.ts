@@ -182,6 +182,15 @@ export interface TenantApi {
     authorization: string,
     organizationId: string,
   ): Promise<TenantResult<OrganizationMember[]>>;
+  /**
+   * The offers made to people who already have an account and have not
+   * accepted (`acceptedAt: null`). Needs an `owner` or `admin` membership; a
+   * plain member is refused 404. Withdraw one with {@linkcode TenantApi.revokeMembership}.
+   */
+  pendingMembers(
+    authorization: string,
+    organizationId: string,
+  ): Promise<TenantResult<OrganizationMember[]>>;
   invite(
     authorization: string,
     organizationId: string,
@@ -195,6 +204,13 @@ export interface TenantApi {
     authorization: string,
     organizationId: string,
     invitationId: string,
+  ): Promise<TenantResult<void>>;
+  /** Withdraws an offer nobody has accepted; an accepted role is refused 409 and kept. */
+  withdrawOffer(
+    authorization: string,
+    organizationId: string,
+    userId: string,
+    role: string,
   ): Promise<TenantResult<void>>;
   revokeMembership(
     authorization: string,
@@ -354,6 +370,8 @@ export function createTenantApi(issuer: string): TenantApi {
       answeredEmpty("DELETE", organization(organizationId), authorization),
     members: (authorization, organizationId) =>
       everyPage(authorization, organization(organizationId, "/members")),
+    pendingMembers: (authorization, organizationId) =>
+      everyPage(authorization, organization(organizationId, "/members"), { status: "pending" }),
     invite: (authorization, organizationId, input) =>
       answered("POST", organization(organizationId, "/invitations"), authorization, input),
     invitations: (authorization, organizationId) =>
@@ -364,6 +382,12 @@ export function createTenantApi(issuer: string): TenantApi {
       answeredEmpty(
         "DELETE",
         organization(organizationId, `/invitations/${segment(invitationId)}`),
+        authorization,
+      ),
+    withdrawOffer: (authorization, organizationId, userId, role) =>
+      answeredEmpty(
+        "DELETE",
+        organization(organizationId, `/offers/${segment(userId)}/${segment(role)}`),
         authorization,
       ),
     revokeMembership: (authorization, organizationId, userId, role) =>

@@ -285,64 +285,75 @@ describe("project page", () => {
     expect(screen.queryByRole("link", { name: "Archive project" })).not.toBeInTheDocument();
   });
 
-  it("announces which project it just archived, and the revalidated archived state does not talk over it", async () => {
-    let project = ROADMAP;
-    const Stub = createRoutesStub([
-      {
-        id: "routes/workspace",
-        path: "/app",
-        loader: () => WORKSPACE,
-        HydrateFallback: () => null,
-        Component: () => (
-          <LiveRegion>
-            <Outlet />
-          </LiveRegion>
-        ),
-        children: [
-          {
-            id: "project",
-            path: "projects/p1",
-            loader: () => ({ project, canArchive: true }),
-            action: () => {
-              project = { ...ROADMAP, archived: true };
-              return { ok: "Archived Roadmap." };
+  it.each([
+    { result: { ok: "Archived Roadmap." }, message: "Archived Roadmap." },
+    {
+      result: { error: "Your account can't archive projects in this organization." },
+      message: "Your account can't archive projects in this organization.",
+    },
+  ])(
+    "announces the archive action outcome '$message' after revalidation",
+    async ({ result, message }) => {
+      let project = ROADMAP;
+      const Stub = createRoutesStub([
+        {
+          id: "routes/workspace",
+          path: "/app",
+          loader: () => WORKSPACE,
+          HydrateFallback: () => null,
+          Component: () => (
+            <LiveRegion>
+              <Outlet />
+            </LiveRegion>
+          ),
+          children: [
+            {
+              id: "project",
+              path: "projects/p1",
+              loader: () => ({ project, canArchive: true }),
+              action: () => {
+                project = { ...ROADMAP, archived: true };
+                return result;
+              },
+              HydrateFallback: () => null,
+              Component: function Page() {
+                return (
+                  <Project
+                    {...({
+                      loaderData: useLoaderData(),
+                      actionData: useActionData(),
+                    } as Route.ComponentProps)}
+                  />
+                );
+              },
             },
-            HydrateFallback: () => null,
-            Component: function Page() {
-              return (
-                <Project
-                  {...({
-                    loaderData: useLoaderData(),
-                    actionData: useActionData(),
-                  } as Route.ComponentProps)}
-                />
-              );
+          ],
+        },
+      ]);
+      const { container } = render(
+        <Stub
+          initialEntries={["/app/projects/p1?confirm=archive"]}
+          hydrationData={{
+            loaderData: {
+              "routes/workspace": WORKSPACE,
+              project: { project: ROADMAP, canArchive: true },
             },
-          },
-        ],
-      },
-    ]);
-    const { container } = render(
-      <Stub
-        initialEntries={["/app/projects/p1?confirm=archive"]}
-        hydrationData={{
-          loaderData: {
-            "routes/workspace": WORKSPACE,
-            project: { project: ROADMAP, canArchive: true },
-          },
-        }}
-      />,
-    );
-    await userEvent.setup().click(await screen.findByRole("button", { name: "Archive" }));
-    await waitFor(() =>
-      expect(screen.queryByRole("link", { name: "Archive project" })).not.toBeInTheDocument(),
-    );
-    const region = container.querySelector("[aria-live=polite]");
-    await waitFor(() => expect(region?.textContent).toBe("Archived Roadmap."));
-    const notice = screen.getAllByText("Archived Roadmap.").filter((node) => node !== region);
-    expect(notice).toHaveLength(1);
-    expect(screen.queryByText("This project is archived.")).not.toBeInTheDocument();
-  });
+          }}
+        />,
+      );
+      await userEvent.setup().click(await screen.findByRole("button", { name: "Archive" }));
+      await waitFor(() =>
+        expect(screen.queryByRole("link", { name: "Archive project" })).not.toBeInTheDocument(),
+      );
+      const region = container.querySelector("[aria-live=polite]");
+      await waitFor(() => expect(region?.textContent).toBe(message));
+      const notice = screen.getAllByText(message).filter((node) => node !== region);
+      expect(notice).toHaveLength(1);
+      expect(screen.queryAllByText("This project is archived.")).toHaveLength(
+        "ok" in result ? 0 : 1,
+      );
+    },
+  );
 
   it("says an archived project is archived, and shows a refusal", async () => {
     renderPage(Project, {

@@ -1,9 +1,12 @@
-import { render, screen } from "@testing-library/react";
-import { createRoutesStub } from "react-router";
+import { render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { createRoutesStub, useActionData, useLoaderData } from "react-router";
 import { describe, expect, it } from "vitest";
 
 import { routeArgs } from "../../test/render.tsx";
 import { pageRequest, routeContext, SIGNED_OUT } from "../../test/route-context.ts";
+import { LiveRegion } from "../components/ui.tsx";
+import type { Route } from "./+types/invitation";
 import Invitation, { action, INVITE_OUTCOMES, loader, ownPath } from "./invitation.tsx";
 
 const ORIGIN = "http://localhost:8007";
@@ -235,6 +238,48 @@ describe("invitation action", () => {
 });
 
 describe("Invitation page", () => {
+  it("announces the acceptance error after the reloaded listing removes the offer", async () => {
+    let offers = LISTING.offers;
+    const error = "Could not accept this invitation. Please try again.";
+    const Stub = createRoutesStub([
+      {
+        path: "/invitation",
+        HydrateFallback: () => null,
+        loader: () => ({
+          offerId: OFFER,
+          outcome: null,
+          continueTo: null,
+          listing: { ...LISTING, offers },
+        }),
+        action: () => {
+          offers = [];
+          return { error };
+        },
+        Component: function Page() {
+          return (
+            <Invitation
+              {...({
+                loaderData: useLoaderData(),
+                actionData: useActionData(),
+              } as Route.ComponentProps)}
+            />
+          );
+        },
+      },
+    ]);
+    const { container } = render(
+      <LiveRegion>
+        <Stub initialEntries={["/invitation"]} />
+      </LiveRegion>,
+    );
+    await userEvent.setup().click(await screen.findByRole("button", { name: "Accept invitation" }));
+    expect(await screen.findByText("No invitations waiting")).toBeVisible();
+    await waitFor(() =>
+      expect(container.querySelector("[aria-live=polite]")?.textContent).toBe(error),
+    );
+    expect(screen.getByText(/not available for your account/)).toBeVisible();
+  });
+
   function renderInvitation(loaderData: unknown, actionData?: unknown): void {
     const Stub = createRoutesStub([
       {
@@ -293,6 +338,20 @@ describe("Invitation page", () => {
     });
     expect(screen.getByText(/not available for your account/)).toBeVisible();
     expect(screen.getByRole("button", { name: "Accept invitation" })).toHaveValue(OFFER);
+  });
+
+  it("shows a single refusal when the action and listing both say the offer is unavailable", async () => {
+    const { context } = routeContext(() => ({ status: 200, body: { ...LISTING, offers: [] } }));
+    const request = new Request(`${ORIGIN}/invitation?organization-invite=${OFFER}`, {
+      method: "POST",
+      body: new URLSearchParams({ offerId: OFFER }),
+    });
+    const result = await action(routeArgs(request, context));
+    renderInvitation(
+      { offerId: OFFER, outcome: null, continueTo: null, listing: { ...LISTING, offers: [] } },
+      result,
+    );
+    expect(screen.getByText(/not available for your account/)).toBeVisible();
   });
 
   it("offers each waiting invitation", async () => {

@@ -184,7 +184,15 @@ const relays: RelayCase[] = [
     status: 200,
     answer: { members: [member] },
   },
+  {
+    method: "GET",
+    path: "/organizations/acme/members?status=pending",
+    reply: page([{ ...member, acceptedAt: null }]),
+    status: 200,
+    answer: { members: [{ ...member, acceptedAt: null }] },
+  },
   { method: "DELETE", path: "/organizations/acme/members/someone/member", status: 204 },
+  { method: "DELETE", path: "/organizations/acme/offers/someone/member", status: 204 },
   {
     method: "GET",
     path: "/organizations/acme/member-roles",

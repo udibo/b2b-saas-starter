@@ -14,7 +14,7 @@ replace the sample projects with your product's data.
   signed-in page renders signed in before JavaScript runs.
 - **Organizations, run from your own screens.** People create, rename and
   delete organizations, invite teammates and withdraw invitations, see who is in
-  each one and remove them, grant the roles you define inside one organization
+  each one and who has not joined yet, remove them, grant the roles you define inside one organization
   (**Settings → App access**), and accept an emailed invitation on this app's own
   `/invitation` page. Each call reaches your tenant with the signed-in person's
   own token, never a credential of the app's.
@@ -172,6 +172,11 @@ An organization that requires MFA appears in the switcher with a sign-in link
 when the current token lacks MFA evidence. The tenant withholds its roles and
 returns `step_up_required: true` from `GET /api/memberships`. The starter
 excludes that organization from project and activity reads until sign-in succeeds.
+An organization can also allow only some sign-in methods
+(`allowedSignInMethods` on its policy and its reads). A token whose sign-in
+used another method is treated the same way: the switcher shows the sign-in
+link, and the tenant's sign-in page offers only the methods the organization
+allows.
 
 Refreshing a token preserves its original sign-in evidence. If a refresh
 explicitly naming an organization is refused, start an interactive sign-in
