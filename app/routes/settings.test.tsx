@@ -50,6 +50,16 @@ const INVITATIONS = [
   { id: "inv-1", email: "new@example.com", role: "member", expiresAt: "2999-01-01T00:00:00Z" },
   { id: "inv-2", email: "old@example.com", role: "admin", expiresAt: "2000-01-01T00:00:00Z" },
 ];
+const OFFERS = [
+  {
+    id: "m4",
+    userId: "user-4",
+    role: "admin",
+    name: "Kai Moana",
+    email: "kai@example.com",
+    acceptedAt: null,
+  },
+];
 const LOADED_INVITATIONS = [
   { ...INVITATIONS[0], expired: false },
   { ...INVITATIONS[1], expired: true },
@@ -65,6 +75,8 @@ function organizationApi(overrides: (call: ApiCall) => FakeAnswer | undefined = 
         body: { organizations: WORKSPACE.organizations, activeOrganizationId: "org-1" },
       };
     }
+    if (call.path.endsWith("/members?status=pending"))
+      return { status: 200, body: { members: OFFERS } };
     if (call.path.endsWith("/members")) return { status: 200, body: { members: MEMBERS } };
     if (call.path.endsWith("/invitations"))
       return { status: 200, body: { invitations: INVITATIONS } };
@@ -85,6 +97,10 @@ describe("refusalCopy", () => {
     );
     expect(refusalCopy("withdraw", { status: 404, body: {} })).toContain("no longer here");
     expect(refusalCopy("remove", { status: 404, body: null })).toContain("no longer here");
+    expect(refusalCopy("withdraw-offer", { status: 404, body: {} })).toContain("no longer here");
+    expect(refusalCopy("withdraw-offer", { status: 409, body: {} })).toBe(
+      "They already accepted, so there is no offer to withdraw.",
+    );
     expect(refusalCopy("invite", { status: 409, body: {} })).toContain("open invitation");
     expect(refusalCopy("rename", { status: 409, body: {} })).toContain("handle is already in use");
     expect(refusalCopy("delete", { status: 409, body: {} })).toContain("can't be deleted");
@@ -103,6 +119,7 @@ describe("settings loader", () => {
       me: "user-1",
       members: MEMBERS,
       invitations: LOADED_INVITATIONS,
+      offers: OFFERS,
       roleOptions: ROLE_OPTIONS,
     });
   });
@@ -127,17 +144,21 @@ describe("settings loader", () => {
       "/api/organizations/org-1/invitations",
       "/api/organizations/org-1/member-roles",
       "/api/organizations/org-1/members",
+      "/api/organizations/org-1/members?status=pending",
     ]);
   });
 
   it("reads a plain member's 404s as nothing to manage", async () => {
     const { context } = organizationApi((call) =>
-      call.path.endsWith("/invitations") || call.path.endsWith("/member-roles")
+      call.path.endsWith("/invitations") ||
+      call.path.endsWith("/member-roles") ||
+      call.path.endsWith("?status=pending")
         ? { status: 404, body: {} }
         : undefined,
     );
     expect(await loader(routeArgs(pageRequest("/app/settings"), context))).toMatchObject({
       invitations: null,
+      offers: null,
       roleOptions: null,
     });
   });
@@ -167,6 +188,7 @@ describe("settings action", () => {
   it.each([
     ["invite", { email: "ada@example.com" }],
     ["withdraw", { invitationId: "i1" }],
+    ["withdraw-offer", { userId: "user-4", role: "admin" }],
     ["delete", {}],
   ] as const)("does not confirm %s for an unexpected successful status", async (intent, fields) => {
     const { context } = organizationApi((call) =>
@@ -237,6 +259,14 @@ describe("settings action", () => {
       "/api/organizations/org-1/invitations/inv%201",
       204,
       "Invitation withdrawn.",
+    ],
+    [
+      "withdraw-offer",
+      { userId: "user 4", role: "admin" },
+      "DELETE",
+      "/api/organizations/org-1/offers/user%204/admin",
+      204,
+      "Offer withdrawn.",
     ],
     [
       "remove",
@@ -424,8 +454,60 @@ describe("Settings page", () => {
     me: "user-1",
     members: MEMBERS,
     invitations: LOADED_INVITATIONS,
+    offers: [],
     roleOptions: ROLE_OPTIONS,
   };
+
+  it("lists an offer to an existing account as not joined yet, with its own withdrawal", () => {
+    renderPage(
+      Settings,
+      { loaderData: { ...data, invitations: [], offers: OFFERS } },
+      { path: "/app/page?confirm=withdraw-offer-m4" },
+    );
+    const invitations = screen.getByRole("region", { name: "Invitations" });
+    expect(
+      within(invitations).getByText(/Kai Moana \(kai@example.com\) · Admin · Not joined yet/),
+    ).toBeVisible();
+    expect(within(invitations).queryByText("No open invitations.")).not.toBeInTheDocument();
+    const dialog = screen.getByRole("dialog", {
+      name: "Withdraw the Admin offer to kai@example.com?",
+    });
+    expect(dialog.querySelector('input[name="intent"]')).toHaveValue("withdraw-offer");
+    expect(within(dialog).getByRole("button", { name: "Withdraw offer" })).toHaveAttribute(
+      "value",
+      "user-4",
+    );
+    expect(dialog.querySelector('input[name="role"]')).toHaveValue("admin");
+    expect(
+      within(invitations).getByRole("link", {
+        name: "Withdraw the Admin offer to kai@example.com",
+      }),
+    ).toHaveAttribute("href", "/app/page?confirm=withdraw-offer-m4");
+  });
+
+  it("names an offer to an account with no email by the person's name alone", () => {
+    renderPage(Settings, {
+      loaderData: { ...data, invitations: [], offers: [{ ...OFFERS[0], email: null }] },
+    });
+    const invitations = screen.getByRole("region", { name: "Invitations" });
+    expect(within(invitations).getByRole("listitem")).toHaveTextContent(
+      /^Kai Moana · Admin · Not joined yet/,
+    );
+    expect(
+      within(invitations).getByRole("link", { name: "Withdraw the Admin offer to Kai Moana" }),
+    ).toBeVisible();
+  });
+
+  it("lists only the invitations when the offers could not be read", () => {
+    renderPage(Settings, { loaderData: { ...data, offers: null } });
+    const invitations = screen.getByRole("region", { name: "Invitations" });
+    expect(within(invitations).getAllByRole("listitem")).toHaveLength(INVITATIONS.length);
+  });
+
+  it("says nothing is open when there are no invitations and the offers could not be read", () => {
+    renderPage(Settings, { loaderData: { ...data, invitations: [], offers: null } });
+    expect(screen.getByText("No open invitations.")).toBeVisible();
+  });
 
   it("shows an empty invitation list, the selected organization's edit defaults and its current slug", () => {
     const { container } = renderPage(Settings, { loaderData: { ...data, invitations: [] } });

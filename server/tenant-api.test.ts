@@ -54,6 +54,7 @@ describe("createTenantApi", () => {
   it("sends every id and role it is handed as one path segment, so a crafted value cannot reach another path", async () => {
     await tenant.withdrawInvitation(AUTHORIZATION, ORGANIZATION, INVITATION);
     await tenant.revokeMembership(AUTHORIZATION, ORGANIZATION, USER, ROLE);
+    await tenant.withdrawOffer(AUTHORIZATION, ORGANIZATION, USER, ROLE);
     await tenant.memberAppRoles(AUTHORIZATION, ORGANIZATION, USER);
     await tenant.grantMemberRole(AUTHORIZATION, ORGANIZATION, USER, ROLE_ID);
     await tenant.revokeMemberRole(AUTHORIZATION, ORGANIZATION, USER, ROLE_ID);
@@ -61,6 +62,7 @@ describe("createTenantApi", () => {
     expect(received.map(({ method, target }) => `${method} ${target}`)).toEqual([
       `DELETE ${ORGANIZATION_PATH}/invitations/invitation%2F4%3F`,
       `DELETE ${ORGANIZATION_PATH}/members/user%2F2%3Fb%23c/admin%2F..%2Fowner`,
+      `DELETE ${ORGANIZATION_PATH}/offers/user%2F2%3Fb%23c/admin%2F..%2Fowner`,
       `GET ${ORGANIZATION_PATH}/members/user%2F2%3Fb%23c/roles`,
       `POST ${ORGANIZATION_PATH}/members/user%2F2%3Fb%23c/roles`,
       `DELETE ${ORGANIZATION_PATH}/members/user%2F2%3Fb%23c/roles/role%2F3%252F`,

@@ -176,21 +176,23 @@ export function useAnnounce(): (message: string) => void {
 function noAnnouncement(): void {}
 
 /**
- * A message the page needs the person to read, announced once through the
- * {@linkcode LiveRegion} when it appears; it carries no live role of its own.
+ * Announces a text message through the {@linkcode LiveRegion}. Set
+ * `announce={false}` on a secondary notice when an action outcome takes priority.
  */
 export function Notice({
   tone = "info",
+  announce = true,
   children,
 }: {
   tone?: "info" | "ok" | "danger";
+  announce?: boolean;
   children: ReactNode;
 }): ReactNode {
-  const announce = useAnnounce();
-  const text = typeof children === "string" ? children : null;
+  const announceMessage = useAnnounce();
+  const text = announce && typeof children === "string" ? children : null;
   useEffect(() => {
-    if (text) announce(text);
-  }, [announce, text]);
+    if (text) announceMessage(text);
+  }, [announceMessage, text]);
   const tones = {
     info: "border-border bg-surface",
     ok: "border-ok bg-ok-surface text-ok",

@@ -200,7 +200,11 @@ export function createApi(deps: ApiDependencies): Hono<ProtectedEnv> {
   });
 
   app.get("/organizations/:organizationId/members", async (c) => {
-    const result = await tenant.members(authorization(c), c.req.param("organizationId"));
+    const organizationId = c.req.param("organizationId");
+    const result =
+      c.req.query("status") === "pending"
+        ? await tenant.pendingMembers(authorization(c), organizationId)
+        : await tenant.members(authorization(c), organizationId);
     return result.ok ? c.json({ members: result.value }) : refused(c, result.refusal);
   });
 
@@ -230,6 +234,16 @@ export function createApi(deps: ApiDependencies): Hono<ProtectedEnv> {
       if (!result.ok) return refused(c, result.refusal);
     }
     return c.body(null, 204);
+  });
+
+  app.delete("/organizations/:organizationId/offers/:userId/:role", async (c) => {
+    const result = await tenant.withdrawOffer(
+      authorization(c),
+      c.req.param("organizationId"),
+      c.req.param("userId"),
+      c.req.param("role"),
+    );
+    return result.ok ? c.body(null, 204) : refused(c, result.refusal);
   });
 
   app.delete("/organizations/:organizationId/members/:userId/:role", async (c) => {

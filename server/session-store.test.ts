@@ -10,7 +10,7 @@ import { afterAll, assert, beforeEach, describe, expect, inject, it, vi } from "
 import { DirectClient } from "@udibo/oauth2/client";
 import { base64urlDecode, deriveSealKey, sha256Hash } from "@udibo/oauth2/crypto";
 import { HonoBff, MemoryAuthRequestStorageFactory } from "@udibo/oauth2/hono/bff";
-import type { SessionData, SessionStore } from "@udibo/oauth2/hono/bff";
+import type { RefreshLease, SessionData, SessionStore } from "@udibo/oauth2/hono/bff";
 import { runSessionStoreContractTests } from "@udibo/oauth2/hono/bff/testing";
 import { InvalidGrantError } from "@udibo/oauth2/server";
 
@@ -125,24 +125,23 @@ describe("DatabaseSessionStore", () => {
       }
     }
 
-    /** One instance's store on its own pool, announcing its first two reads and able to keep serving the first. */
-    class InstanceStore extends DatabaseSessionStore {
-      readonly firstRead = Promise.withResolvers<void>();
-      readonly secondRead = Promise.withResolvers<void>();
-      replayFirstRead = false;
-      #first: SessionData | null | undefined;
-      #reads = 0;
+    /** Observe the waiting instance's real reads and tell the holder when it requests the lock. */
+    class WaitingStore extends DatabaseSessionStore {
+      readonly requestingLock = Promise.withResolvers<void>();
+      readonly accessTokensRead: (string | undefined)[] = [];
 
       override async read(cookieValue: string): Promise<SessionData | null> {
-        const data =
-          this.replayFirstRead && this.#first !== undefined
-            ? this.#first
-            : await super.read(cookieValue);
-        this.#first ??= data;
-        this.#reads++;
-        if (this.#reads === 1) this.firstRead.resolve();
-        if (this.#reads === 2) this.secondRead.resolve();
-        return data;
+        const value = await super.read(cookieValue);
+        this.accessTokensRead.push(value?.tokens.accessToken);
+        return value;
+      }
+
+      override async withRefreshLock<T>(
+        cookieValue: string,
+        refresh: (lease?: RefreshLease) => Promise<T>,
+      ): Promise<T> {
+        this.requestingLock.resolve();
+        return await super.withRefreshLock(cookieValue, refresh);
       }
     }
 
@@ -175,17 +174,18 @@ describe("DatabaseSessionStore", () => {
       return { app, cookieName: bff.cookieName };
     }
 
-    async function refreshOnBoth(options: { waiterReplaysItsFirstRead: boolean }) {
+    it("refreshes once and serves the committed session to the waiting instance", async () => {
       const otherInstanceDb = connect(schema.url);
       try {
         const endpoint = new TokenEndpoint();
-        const holderStore = new InstanceStore({ db, secrets: [SECRET] });
-        const waiterStore = new InstanceStore({ db: otherInstanceDb, secrets: [SECRET] });
-        waiterStore.replayFirstRead = options.waiterReplaysItsFirstRead;
-        const holder = instance(holderStore, endpoint, () =>
-          Promise.race([waiterStore.secondRead.promise, delay(300)]),
-        );
-        const waiter = instance(waiterStore, endpoint, () => holderStore.firstRead.promise);
+        const holderStore = new DatabaseSessionStore({ db, secrets: [SECRET] });
+        const waiterStore = new WaitingStore({ db: otherInstanceDb, secrets: [SECRET] });
+        const exchanging = Promise.withResolvers<void>();
+        const holder = instance(holderStore, endpoint, () => {
+          exchanging.resolve();
+          return waiterStore.requestingLock.promise;
+        });
+        const waiter = instance(waiterStore, endpoint, () => Promise.resolve());
         const cookie = await holderStore.create(
           session({
             tokens: {
@@ -196,33 +196,30 @@ describe("DatabaseSessionStore", () => {
           }),
         );
         const headers = { cookie: `${holder.cookieName}=${cookie}` };
-        const answers = await Promise.all(
-          [holder, waiter].map(async ({ app }) => {
-            const response = await app.request("/api/token", { headers });
-            return `${response.status} ${await response.text()}`;
+        const first = Promise.resolve(holder.app.request("/api/token", { headers }));
+        await Promise.race([
+          exchanging.promise,
+          first.then(() => {
+            throw new Error("The first request finished before refreshing the session");
           }),
+        ]);
+        const second = Promise.resolve(waiter.app.request("/api/token", { headers })).finally(() =>
+          waiterStore.requestingLock.resolve(),
         );
-        const stored = await new DatabaseSessionStore({ db, secrets: [SECRET] }).read(cookie);
-        return { endpoint, answers, stored };
+        const [held, waited] = await Promise.all([first, second]);
+        for (const response of [held, waited]) {
+          expect(response.status).toBe(200);
+          expect(await response.text()).toBe("Bearer access-1");
+        }
+        expect(waiterStore.accessTokensRead[0]).toBe("access-0");
+        expect(waiterStore.accessTokensRead.at(-1)).toBe("access-1");
+        expect(endpoint.exchanges).toBe(1);
+        expect(endpoint.reuses).toBe(0);
+        const stored = await holderStore.read(cookie);
+        expect(stored?.refreshToken).toBe("refresh-1");
       } finally {
         await otherInstanceDb.$client.end();
       }
-    }
-
-    it("spends the refresh token once: the waiting instance reads the holder's write inside the lock", async () => {
-      const { endpoint, answers, stored } = await refreshOnBoth({
-        waiterReplaysItsFirstRead: false,
-      });
-      expect(endpoint.exchanges).toBe(1);
-      expect(endpoint.reuses).toBe(0);
-      expect(answers).toEqual(["200 Bearer access-1", "200 Bearer access-1"]);
-      expect(stored?.refreshToken).toBe("refresh-1");
-    });
-
-    it("spends it twice when the waiter does not read the holder's write, so the test above can fail", async () => {
-      const { endpoint } = await refreshOnBoth({ waiterReplaysItsFirstRead: true });
-      expect(endpoint.exchanges).toBe(2);
-      expect(endpoint.reuses).toBe(1);
     });
   });
 

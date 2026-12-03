@@ -169,7 +169,11 @@ export default function Invitation({ loaderData, actionData }: Route.ComponentPr
               Verify {listing.unverifiedEmail} to see invitations sent to that address.
             </p>
           ) : null}
-          {unlisted ? <Notice tone="danger">{UNLISTED}</Notice> : null}
+          {unlisted && actionData?.error !== UNLISTED ? (
+            <Notice tone="danger" announce={!actionData?.error}>
+              {UNLISTED}
+            </Notice>
+          ) : null}
           {listing?.offers.length === 0 ? (
             <EmptyState
               title="No invitations waiting"

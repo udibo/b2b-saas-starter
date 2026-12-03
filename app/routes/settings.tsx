@@ -52,10 +52,12 @@ type SettingsData =
       me: string;
       members: Member[];
       invitations: Invitation[] | null;
+      /** Offers to people who already have an account; `null` for a plain member. */
+      offers: Member[] | null;
       roleOptions: RoleOption[] | null;
     };
 
-const INTENTS = ["invite", "withdraw", "remove", "rename", "delete"] as const;
+const INTENTS = ["invite", "withdraw", "withdraw-offer", "remove", "rename", "delete"] as const;
 
 const HANDLE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
@@ -88,7 +90,7 @@ export function refusalCopy(intent: Intent, answer: { status: number; body: unkn
     case 403:
       return "Only an owner can do that.";
     case 404:
-      return intent === "remove" || intent === "withdraw"
+      return intent === "remove" || intent === "withdraw" || intent === "withdraw-offer"
         ? "That person or invitation is no longer here, or you can't manage this organization."
         : "You can't manage this organization.";
     case 409:
@@ -98,6 +100,7 @@ export function refusalCopy(intent: Intent, answer: { status: number; body: unkn
         delete: "This organization still has access to something, so it can't be deleted yet.",
         remove: "An organization needs at least one owner.",
         withdraw: "That invitation can't be withdrawn.",
+        "withdraw-offer": "They already accepted, so there is no offer to withdraw.",
       }[intent];
     case 429:
       return "Too many changes at once. Try again in a minute.";
@@ -118,9 +121,10 @@ export async function loader({ context, request }: Route.LoaderArgs): Promise<Se
   const organizationId = await activeOrganizationId(request, context);
   if (!organizationId) return { organizationId: null };
   const base = `/api/organizations/${encodeURIComponent(organizationId)}`;
-  const [members, invitations, roleOptions] = await Promise.all([
+  const [members, invitations, offers, roleOptions] = await Promise.all([
     callApi<{ members: Member[] }>(request, context, `${base}/members`),
     callApi<{ invitations: Invitation[] }>(request, context, `${base}/invitations`),
+    callApi<{ members: Member[] }>(request, context, `${base}/members?status=pending`),
     callApi<{ roles: RoleOption[] }>(request, context, `${base}/member-roles`),
   ]);
   return {
@@ -134,6 +138,7 @@ export async function loader({ context, request }: Route.LoaderArgs): Promise<Se
             ...invitation,
             expired: Date.parse(invitation.expiresAt) < Date.now(),
           })),
+    offers: offers.status === 404 ? null : expectOk(request, offers).members,
     roleOptions: roleOptions.status === 404 ? null : expectOk(request, roleOptions).roles,
   };
 }
@@ -173,6 +178,15 @@ export async function action({
         { method: "DELETE" },
       );
       if (answer.status === 204) return { intent, ok: "Invitation withdrawn." };
+      break;
+    case "withdraw-offer":
+      answer = await callApi(
+        request,
+        context,
+        `${base}/offers/${encodeURIComponent(field("userId"))}/${encodeURIComponent(field("role"))}`,
+        { method: "DELETE" },
+      );
+      if (answer.status === 204) return { intent, ok: "Offer withdrawn." };
       break;
     case "remove":
       answer = await callApi(
@@ -301,7 +315,7 @@ export default function Settings({ loaderData, actionData }: Route.ComponentProp
       </>
     );
   }
-  const { me, members, invitations, roleOptions } = loaderData;
+  const { me, members, invitations, offers, roleOptions } = loaderData;
   const manager = invitations !== null;
   const organization = workspace.activeOrganization;
   const owner = organization?.roles.includes("owner") === true;
@@ -399,10 +413,34 @@ export default function Settings({ loaderData, actionData }: Route.ComponentProp
             </SubmitButton>
           </Form>
           <ActionResult result={actionData} intent="withdraw" />
-          {invitations.length === 0 ? (
+          <ActionResult result={actionData} intent="withdraw-offer" />
+          {invitations.length === 0 && !offers?.length ? (
             <p className="text-ink-muted">No open invitations.</p>
           ) : (
             <ul className="divide-y divide-border">
+              {(offers ?? []).map((offer) => {
+                const who = offer.email ?? offer.name;
+                const role = roleName(offer.role, roleOptions);
+                return (
+                  <li
+                    key={offer.id}
+                    className="flex flex-wrap items-center justify-between gap-3 py-4"
+                  >
+                    <span>
+                      {offer.name}
+                      {offer.email ? ` (${offer.email})` : ""} · {role} · Not joined yet
+                    </span>
+                    <ConfirmAction
+                      id={`withdraw-offer-${offer.id}`}
+                      label={`Withdraw the ${role} offer to ${who}`}
+                      title={`Withdraw the ${role} offer to ${who}?`}
+                      description="They can no longer accept it. You can invite them again later."
+                      confirmLabel="Withdraw offer"
+                      fields={{ userId: offer.userId, role: offer.role, intent: "withdraw-offer" }}
+                    />
+                  </li>
+                );
+              })}
               {invitations.map((invitation) => (
                 <li
                   key={invitation.id}

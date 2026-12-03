@@ -381,10 +381,12 @@ describe("accessibility helpers", () => {
         <Notice tone="danger">Only an owner can do that.</Notice>
         <Notice tone="ok">Organization saved.</Notice>
         <Notice>This project is archived.</Notice>
+        <Notice announce={false}>Editing is disabled.</Notice>
       </LiveRegion>,
     );
     const region = container.querySelector("[aria-live=polite]");
     await waitFor(() => expect(region).toHaveTextContent("This project is archived."));
+    expect(screen.getByText("Editing is disabled.")).toBeVisible();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     expect(screen.queryByRole("status")).not.toBeInTheDocument();
     expect(container.querySelectorAll("[aria-live]")).toHaveLength(1);
