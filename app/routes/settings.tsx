@@ -377,7 +377,7 @@ export default function Settings({ loaderData, actionData }: Route.ComponentProp
         <Panel label="Invitations">
           <h2 className="text-lg font-semibold">Invite a teammate</h2>
           <ActionResult result={actionData} intent="invite" />
-          <Form method="post" ref={inviteForm} className="flex flex-wrap items-end gap-3">
+          <Form method="post" ref={inviteForm} className="flex flex-wrap items-end gap-4">
             <div className="min-w-64 flex-1">
               <TextField
                 label="Email address"
