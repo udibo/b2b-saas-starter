@@ -65,13 +65,14 @@ function asBrowser(store: AuthRequestStorageFactory, jar = { cookie: "" }): Auth
     get: (state) => call((storage) => storage.get(state)),
     set: (state, value) => call((storage) => storage.set(state, value)),
     delete: (state) => call((storage) => storage.delete(state)),
+    take: (state) => call((storage) => storage.take(state)),
     clear: () => call((storage) => storage.clear()),
   };
 }
 
 runAuthRequestStorageContractTests({
   describeName: "pendingSignInStorage satisfies the AuthRequestStorage contract for one browser",
-  take: false,
+  atomicTake: false,
   makeStore: () => asBrowser(pendingSignInStorage({ secrets: [secret()], secure: false })),
 });
 

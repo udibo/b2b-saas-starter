@@ -15,7 +15,7 @@ const NAMES_A_HEADER_REFUSES = [
 ];
 
 async function challenge(name: string, headers: HeadersInit): Promise<Response> {
-  const resourceServer = new HonoResourceServer<{ id: string }, { id: string }>({
+  const resourceServer = new HonoResourceServer<{ client: { id: string }; user: { id: string } }>({
     resolve: () => ({
       services: { tokenService: { getToken: () => Promise.resolve(undefined) } },
     }),
