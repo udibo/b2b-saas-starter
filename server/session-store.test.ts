@@ -165,7 +165,7 @@ describe("DatabaseSessionStore", () => {
         authRequestStorage: new MemoryAuthRequestStorageFactory(),
         defaultReturnTo: "/",
         cookie: { secure: false },
-        csrf: false,
+        csrf: { enabled: false },
         refreshSkewSeconds: 60,
       });
       const app = new Hono();
