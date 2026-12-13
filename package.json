@@ -5,6 +5,7 @@
   "description": "A multi-organization project workspace that signs people in through Udibo Identity: React Router, Hono, Postgres and drizzle.",
   "type": "module",
   "scripts": {
+    "env:init": "node init-env.ts",
     "dev": "node --env-file-if-exists=.env ./node_modules/@react-router/dev/bin.cjs dev",
     "build": "react-router build",
     "start": "node --env-file-if-exists=.env build/server/index.js",

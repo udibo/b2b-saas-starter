@@ -87,6 +87,10 @@ describe("Projects page", () => {
 
   it("invites the first project when there are none and the account may create one", async () => {
     renderPage(Projects, { loaderData: { allowed: true, projects: [], canCreate: true } });
+    expect(screen.getByRole("link", { name: "New project" })).toHaveAttribute(
+      "href",
+      "/app/projects/new",
+    );
     expect(screen.getByText("Create the first project for your team.")).toBeInTheDocument();
   });
 

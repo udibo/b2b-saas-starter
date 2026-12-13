@@ -28,7 +28,7 @@ export function PageHeader({
   return (
     <header className="flex flex-wrap items-end justify-between gap-4">
       <div className="space-y-1">
-        <h1 tabIndex={-1} className="text-2xl font-semibold tracking-tight focus:outline-none">
+        <h1 tabIndex={-1} className="text-3xl font-semibold tracking-tight text-balance">
           {title}
         </h1>
         {description ? <p className="text-ink-muted">{description}</p> : null}
@@ -38,11 +38,11 @@ export function PageHeader({
   );
 }
 
-const BUTTON = `inline-flex min-h-10 items-center justify-center rounded-md px-4 text-sm font-medium ${FOCUS}`;
+const BUTTON = `inline-flex min-h-11 cursor-pointer items-center justify-center rounded-lg px-5 py-2 text-sm font-semibold shadow-xs aria-disabled:cursor-wait ${FOCUS}`;
 
 const VARIANTS = {
-  primary: "bg-accent text-accent-ink hover:opacity-90",
-  outline: "border border-border bg-surface hover:bg-canvas",
+  primary: "bg-accent text-accent-ink hover:underline hover:underline-offset-4",
+  outline: "border border-control-border bg-surface hover:bg-canvas",
   danger: "border border-danger text-danger hover:bg-danger-surface",
 } as const;
 
@@ -115,7 +115,7 @@ export function TextField({
         name={name}
         aria-invalid={error ? true : undefined}
         aria-describedby={described.length > 0 ? described.join(" ") : undefined}
-        className="border-control-border block min-h-10 w-full rounded-md border bg-surface px-3 focus-visible:outline-2 focus-visible:outline-accent"
+        className="border-control-border block min-h-11 w-full rounded-lg border bg-surface px-3 focus-visible:outline-2 focus-visible:outline-accent"
         {...props}
       />
       {hint ? (
@@ -212,7 +212,7 @@ export function EmptyState({
   action?: ReactNode;
 }): ReactNode {
   return (
-    <div className="rounded-md border border-dashed border-border p-8 text-center">
+    <div className="rounded-xl border border-dashed border-border bg-surface px-5 py-12 text-center">
       <h2 className="font-semibold">{title}</h2>
       <p className="mt-1 text-ink-muted">{description}</p>
       {action ? <div className="mt-4">{action}</div> : null}
@@ -225,7 +225,7 @@ export function Panel({ children, label }: { children: ReactNode; label?: string
   return (
     <section
       aria-label={label}
-      className="space-y-4 rounded-md border border-border bg-surface p-6"
+      className="space-y-4 rounded-xl border border-border bg-surface p-4 shadow-xs sm:p-6"
     >
       {children}
     </section>

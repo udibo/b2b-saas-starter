@@ -1,9 +1,10 @@
 import type { ReactNode } from "react";
 import { redirect } from "react-router";
 
-import { APP_NAME, SUPPORT_EMAIL, TAGLINE, pageTitle } from "../brand.ts";
+import { HEADLINE, SUPPORT_EMAIL, TAGLINE, pageTitle } from "../brand.ts";
+import { Illustration } from "../components/illustration.tsx";
 import { Logo } from "../components/logo.tsx";
-import { Notice } from "../components/ui.tsx";
+import { ButtonLink, Notice } from "../components/ui.tsx";
 import { requestContext } from "../context.ts";
 import { signInNotice } from "../lib/sign-in-notice.ts";
 import type { Route } from "./+types/home";
@@ -27,24 +28,40 @@ export function loader({ context, request }: Route.LoaderArgs): { notice: string
 export default function Home({ loaderData }: Route.ComponentProps): ReactNode {
   const { notice } = loaderData;
   return (
-    <main id="main" className="mx-auto flex max-w-3xl flex-col gap-8 px-6 py-16">
-      <Logo />
-      {notice ? <Notice tone="danger">{notice}</Notice> : null}
-      <section className="space-y-4">
-        <h1 className="text-4xl font-semibold tracking-tight">{APP_NAME}</h1>
-        <p className="text-lg text-ink-muted">{TAGLINE}</p>
-        <p>
-          <a
-            href="/auth/login"
-            className="text-accent-ink inline-flex min-h-10 items-center rounded-md bg-accent px-4 font-medium"
+    <div className="mx-auto flex min-h-dvh max-w-6xl flex-col px-6 sm:px-10">
+      <header className="py-7">
+        <Logo />
+      </header>
+      <main
+        id="main"
+        className="flex flex-1 flex-col items-center justify-center gap-10 py-10 md:flex-row md:justify-between md:py-16"
+      >
+        <div className="max-w-xl space-y-6 md:flex-1">
+          <h1
+            tabIndex={-1}
+            className="text-4xl font-semibold tracking-tight text-balance sm:text-5xl lg:text-6xl"
           >
-            Sign in
-          </a>
-        </p>
-      </section>
-      <footer className="text-sm text-ink-muted">
-        Questions? Write to <a href={`mailto:${SUPPORT_EMAIL}`}>{SUPPORT_EMAIL}</a>.
+            {HEADLINE}
+          </h1>
+          <p className="max-w-md text-lg text-pretty text-ink-muted">{TAGLINE}</p>
+          {notice ? <Notice tone="danger">{notice}</Notice> : null}
+          <div className="flex flex-wrap gap-3">
+            <ButtonLink reloadDocument to="/auth/login">
+              Sign in
+            </ButtonLink>
+          </div>
+        </div>
+        <Illustration />
+      </main>
+      <footer className="border-t border-border py-6 text-sm text-ink-muted">
+        Questions?{" "}
+        <a
+          href={`mailto:${SUPPORT_EMAIL}`}
+          className="font-medium text-accent underline underline-offset-4"
+        >
+          {SUPPORT_EMAIL}
+        </a>
       </footer>
-    </main>
+    </div>
   );
 }
