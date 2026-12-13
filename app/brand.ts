@@ -2,7 +2,7 @@
  * The product's name and contact details in one place. Every visible name,
  * page title and the API's `WWW-Authenticate` realm read from here, so renaming
  * the product starts with this file; `app/components/logo.tsx`,
- * `public/favicon.svg` and the `@theme` block in `app/app.css` carry the rest
+ * `public/favicon.svg` and the colours in `app/app.css` carry the rest
  * of its look.
  *
  * @module
@@ -11,8 +11,9 @@
 /** The product's name, as people see it. Headers carry {@linkcode REALM}, never this. */
 export const APP_NAME = "B2B SaaS starter";
 
-/** One line saying what the product is for. */
-export const TAGLINE = "Plan and track projects with your team.";
+export const HEADLINE = "Your team’s projects in one place";
+export const TAGLINE =
+  "Plan projects, invite teammates and see what changed across your organizations.";
 
 /** Where people write for help. */
 export const SUPPORT_EMAIL = "support@example.com";

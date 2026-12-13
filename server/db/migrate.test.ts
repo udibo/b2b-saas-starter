@@ -56,6 +56,6 @@ it("generates the declared column defaults and indexes for projects, activity an
 
 it("explains which variable the migration command needs", async () => {
   await expect(runMigrate(undefined)).rejects.toThrow(
-    "DATABASE_URL is not set. Copy .env.example to .env (README.md).",
+    "DATABASE_URL is not set. Run pnpm env:init if .env is missing, then set DATABASE_URL in .env (README.md).",
   );
 });

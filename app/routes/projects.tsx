@@ -49,7 +49,7 @@ export default function Projects({ loaderData }: Route.ComponentProps): ReactNod
       <PageHeader
         title="Projects"
         description={workspace.activeOrganization?.name ?? "Every organization you belong to"}
-        action={newProject}
+        action={loaderData.allowed && loaderData.projects.length > 0 ? newProject : undefined}
       />
       {!loaderData.allowed ? (
         <Notice>
@@ -66,13 +66,13 @@ export default function Projects({ loaderData }: Route.ComponentProps): ReactNod
           action={newProject}
         />
       ) : (
-        <ul className="divide-y divide-border rounded-md border border-border bg-surface">
+        <ul className="divide-y divide-border rounded-xl border border-border bg-surface shadow-xs">
           {loaderData.projects.map((project) => (
             <li key={project.id} className="flex items-center justify-between gap-4 p-4">
               <Link to={`/app/projects/${project.id}`} className="font-medium hover:underline">
                 {project.name}
               </Link>
-              <span className="text-sm text-ink-muted">
+              <span className="text-right text-sm text-ink-muted">
                 {project.archived ? "Archived · " : ""}
                 {organizationName.get(project.organizationId) ?? ""}
               </span>

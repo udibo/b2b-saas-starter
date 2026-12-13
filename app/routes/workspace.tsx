@@ -113,7 +113,7 @@ function OrganizationSwitcher({ data }: { data: WorkspaceData }): ReactNode {
               <a
                 href={actInHref(organization.slug, "/app/projects", organization.stepUpRequired)}
                 aria-current={active ? "true" : undefined}
-                className={`block rounded-md px-3 py-2 text-sm ${active ? "bg-canvas font-semibold" : "hover:bg-canvas"}`}
+                className={`block rounded-md px-3 py-2 text-sm ${active ? "bg-accent/10 font-semibold text-accent" : "hover:bg-canvas"}`}
               >
                 {organization.name}
                 {organization.stepUpRequired ? " (sign in again)" : ""}
@@ -143,13 +143,13 @@ export default function Workspace({ loaderData }: Route.ComponentProps): ReactNo
           <Logo />
         </a>
         <nav aria-label="Workspace">
-          <ul className="flex gap-1 md:flex-col">
+          <ul className="flex flex-wrap gap-1 md:flex-col">
             {NAV.map((item) => (
               <li key={item.to}>
                 <NavLink
                   to={item.to}
                   className={({ isActive }) =>
-                    `block rounded-md px-3 py-2 text-sm ${isActive ? "bg-canvas font-semibold" : "hover:bg-canvas"}`
+                    `block rounded-md px-3 py-2 text-sm ${isActive ? "bg-accent/10 font-semibold text-accent" : "hover:bg-canvas"}`
                   }
                 >
                   {item.label}
@@ -166,7 +166,7 @@ export default function Workspace({ loaderData }: Route.ComponentProps): ReactNo
           </a>
         </div>
       </aside>
-      <main id="main" className="flex-1 space-y-6 p-6 md:p-10">
+      <main id="main" className="mx-auto w-full max-w-5xl min-w-0 flex-1 space-y-6 p-5 md:p-10">
         <PendingIndicator />
         {loaderData.notice ? <Notice tone="danger">{loaderData.notice}</Notice> : null}
         <Outlet />
