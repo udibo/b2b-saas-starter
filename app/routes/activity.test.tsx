@@ -21,6 +21,7 @@ describe("Activity", () => {
       ["admin.organization.member.invited", "Member invited"],
       ["admin.organization.role.create", "Role created"],
       ["admin.organization.member.revoked", "Member removed"],
+      ["admin.organization.member.role_changed", "Member role changed"],
       ["admin.organization.role.update", "Role updated"],
       ["admin.organization.role.delete", "Role deleted"],
     ] as const;

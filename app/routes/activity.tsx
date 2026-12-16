@@ -24,6 +24,7 @@ const EVENT_NAMES: Record<string, string> = {
   "admin.organization.member.invited": "Member invited",
   "admin.organization.member.accepted": "Member joined",
   "admin.organization.member.revoked": "Member removed",
+  "admin.organization.member.role_changed": "Member role changed",
   "admin.organization.member.declined": "Invitation declined",
   "admin.organization.role.create": "Role created",
   "admin.organization.role.update": "Role updated",
