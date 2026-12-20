@@ -385,6 +385,27 @@ describe("request body limit", () => {
 });
 
 describe("pageSessionOf", () => {
+  it("names who acts for the person in a support session, and no one for their own sign-in", () => {
+    const session = (act: unknown) =>
+      pageSessionOf({
+        isAuthenticated: true,
+        user: { sub: "u1", name: "Ada", act },
+        sessionExpiresIn: null,
+        logoutUrl: null,
+      });
+    expect(session({ sub: "operator-1", client_id: "dashboard" })).toStrictEqual({
+      isAuthenticated: true,
+      user: { sub: "u1", name: "Ada" },
+      actor: { sub: "operator-1" },
+    });
+    for (const act of [undefined, null, "operator-1", {}, { sub: "" }, { sub: 7 }]) {
+      expect(session(act)).toStrictEqual({
+        isAuthenticated: true,
+        user: { sub: "u1", name: "Ada" },
+      });
+    }
+  });
+
   it("keeps the person's id, name and organization, and nothing else", () => {
     expect(
       pageSessionOf({

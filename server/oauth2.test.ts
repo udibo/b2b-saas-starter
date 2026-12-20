@@ -3,6 +3,7 @@ import { randomBytes } from "node:crypto";
 import { Hono } from "hono";
 import { afterAll, afterEach, assert, expect, inject, it, vi } from "vitest";
 
+import type * as OAuth2Client from "@udibo/oauth2/client";
 import { DirectClient } from "@udibo/oauth2/client";
 import { HonoBff } from "@udibo/oauth2/hono/bff";
 import { IntrospectionTokenReader } from "@udibo/oauth2/server/resource";
@@ -15,6 +16,8 @@ vi.mock("@udibo/oauth2/client", { spy: true });
 vi.mock("@udibo/oauth2/hono/bff", { spy: true });
 vi.mock("@udibo/oauth2/server/resource", { spy: true });
 vi.mock("./pending-sign-ins.ts", { spy: true });
+
+const { Secret } = await vi.importActual<typeof OAuth2Client>("@udibo/oauth2/client");
 
 const db = connect(inject("templateDatabaseUrl"));
 afterEach(() => vi.unstubAllGlobals());
@@ -119,7 +122,7 @@ it("populates the BFF session with the active organization and uses the profile 
   configure();
   const resolve = vi.mocked(HonoBff).mock.lastCall?.[0]?.resolveUser;
   assert(resolve);
-  const tokens = { accessToken: "session-token", tokenType: "Bearer" } as const;
+  const tokens = { accessToken: new Secret("session-token"), tokenType: "Bearer" } as const;
   const answer = (claims: Record<string, unknown>) =>
     vi.stubGlobal("fetch", async () => Response.json(claims));
   answer({

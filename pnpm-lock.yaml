@@ -173,8 +173,8 @@ importers:
         specifier: 8.5.4
         version: 8.5.4(react-router@8.5.4(@types/react-dom@19.3.0(@types/react@19.3.4))(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(typescript@7.0.2)
       '@udibo/oauth2':
-        specifier: ^0.104.1
-        version: 0.104.3(@types/react@19.3.4)(hono@4.13.27)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(vitest@5.1.2(@types/node@26.6.12)(jsdom@30.1.3)(vite@8.4.4(@types/node@26.6.12)(jiti@2.7.0)))
+        specifier: ^0.125.0
+        version: 0.125.0(@types/react@19.3.4)(hono@4.13.27)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(vitest@5.1.2(@types/node@26.6.12)(jsdom@30.1.3)(vite@8.4.4(@types/node@26.6.12)(jiti@2.7.0)))
       drizzle-orm:
         specifier: 1.0.0-rc.4
         version: 1.0.0-rc.4(@types/pg@8.23.1)(pg@8.23.1)(valibot@1.6.0(typescript@7.0.2))
@@ -1363,8 +1363,8 @@ packages:
     resolution: {integrity: sha512-GJO5uviIsh1Uqqy4Ir6k1MHQrcOORS2SelPW3EkW/euuU/zvH+SFs3w6AhUA9BgrooE9EqxuJqshtJzJ+2nMhA==}
     engines: {node: '>=22'}
 
-  '@udibo/oauth2@0.104.3':
-    resolution: {integrity: sha512-n4MNyXGL2Qy2cdhPiqF0Y0i6Sb7bu3ycIHOkSmUBlYMrZcJ3ErVJuNyF/QeuKoK6Pg4i+MA9pzt5CDK1qTgM0g==}
+  '@udibo/oauth2@0.125.0':
+    resolution: {integrity: sha512-szqMwT+rkO7bnpZQlMj6nG/sDelGpTdxz6zJ76COZf2bKFpz2bbUl4DyLcBoGDkzXEpa8RgM5D83AcsbNpdvtg==}
     engines: {node: '>=22'}
     hasBin: true
     peerDependencies:
@@ -1444,8 +1444,8 @@ packages:
     engines: {node: ^6 || ^7 || ^8 || ^9 || ^10 || ^11 || ^12 || >=13.7}
     hasBin: true
 
-  caniuse-lite@1.0.30001834:
-    resolution: {integrity: sha512-m7Jffh8Vc/0K0JdR3aX6Z7iwvq1uzJpGUCTdaiQwBCv2XY7RTB1+m4n102UYldosdAgKCDoilszszKnFxIetPA==}
+  caniuse-lite@1.0.30001835:
+    resolution: {integrity: sha512-IG9v1v4TDMba/t3JZ1D1z1N+t2WIkFg3OnHbYwKR0tgbFbDK86BjYKUF1tPV4AzSESzvrSEDCPHvNs6oL5oyww==}
 
   chai@6.3.0:
     resolution: {integrity: sha512-XWAtwJ6OHO+tj0EKCs0Y2UamnyOxseZWltU4x2U2wh8g4AigdjwvtUjvLP2tqkA/avxHEtzxNaqGq/YGNwckKg==}
@@ -1662,8 +1662,8 @@ packages:
       zod:
         optional: true
 
-  electron-to-chromium@1.5.508:
-    resolution: {integrity: sha512-DfBuqAC5g5yYB89ZFtyngJbzHHFyM2+P5llLo8NqgMxPAAtbCrZ5JMOu/Jb9Xc8iiXfymzyrz8j7xfM4Zj4JVA==}
+  electron-to-chromium@1.5.511:
+    resolution: {integrity: sha512-QNtMvwPwR+V6o22/rK59BeKI7BQSElZysdRb1jZUEYBMZ1B+5dGm2fVU2u0t0tyteFsu9oVTI41/M37GQpAWcA==}
 
   enhanced-resolve@5.27.3:
     resolution: {integrity: sha512-2NjfiEb9rnQdwYRribMsOKy+XV7pCs4tMw3Irqmdfw6re4dHxGdTkrbdXH54kdkOy2SOPN191ORPDpWN4K9zQQ==}
@@ -1859,8 +1859,8 @@ packages:
     resolution: {integrity: sha512-h5bgJWpxJNswbU7qCrV0tIKQCaS3blPDrqKWx+QxzuzL1zGUzij9XCWLrSLsJPu5t+eWA/ycetzYAO5IOMcWAQ==}
     hasBin: true
 
-  magic-string@1.5.0:
-    resolution: {integrity: sha512-BwC5l3uC6a3G0/UsDKnicfm5ZMaXbvHxwxqMuAlJ4mhdEMgkYA/+1MhKTXEbhFYfbXfiaBUHHnf0Ye0r7mTXaw==}
+  magic-string@1.5.1:
+    resolution: {integrity: sha512-moag5MKy0yEu7j9XCuhob2sKCCnflNEAS3hIDi1Pra8zmU+V+A2rLXYzIvibdYWyAXW6ZPhYBMcgGsweR+uEWA==}
 
   mdn-data@2.27.1:
     resolution: {integrity: sha512-9Yubnt3e8A0OKwxYSXyhLymGW4sCufcLG6VdiDdUGVkPhpqLxlvP5vl1983gQjJl3tqbrM731mjaZaP68AgosQ==}
@@ -2957,7 +2957,7 @@ snapshots:
       enhanced-resolve: 5.27.3
       jiti: 2.7.0
       lightningcss: 1.33.0
-      magic-string: 1.5.0
+      magic-string: 1.5.1
       source-map-js: 1.3.0
       tailwindcss: 4.3.5
 
@@ -3147,7 +3147,7 @@ snapshots:
 
   '@udibo/http-error@0.13.1': {}
 
-  '@udibo/oauth2@0.104.3(@types/react@19.3.4)(hono@4.13.27)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(vitest@5.1.2(@types/node@26.6.12)(jsdom@30.1.3)(vite@8.4.4(@types/node@26.6.12)(jiti@2.7.0)))':
+  '@udibo/oauth2@0.125.0(@types/react@19.3.4)(hono@4.13.27)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(vitest@5.1.2(@types/node@26.6.12)(jsdom@30.1.3)(vite@8.4.4(@types/node@26.6.12)(jiti@2.7.0)))':
     dependencies:
       '@hono/node-server': 2.1.11(hono@4.13.27)
       '@simplewebauthn/server': 14.2.1
@@ -3164,7 +3164,7 @@ snapshots:
       '@jridgewell/trace-mapping': 0.3.31
       '@vitest/spy': 5.1.2
       estree-walker: 3.0.3
-      magic-string: 1.5.0
+      magic-string: 1.5.1
     optionalDependencies:
       vite: 8.4.4(@types/node@26.6.12)(jiti@2.7.0)
 
@@ -3212,12 +3212,12 @@ snapshots:
   browserslist@4.29.6:
     dependencies:
       baseline-browser-mapping: 2.11.44
-      caniuse-lite: 1.0.30001834
-      electron-to-chromium: 1.5.508
+      caniuse-lite: 1.0.30001835
+      electron-to-chromium: 1.5.511
       node-releases: 2.0.69
       update-browserslist-db: 1.4.0(browserslist@4.29.6)
 
-  caniuse-lite@1.0.30001834: {}
+  caniuse-lite@1.0.30001835: {}
 
   chai@6.3.0: {}
 
@@ -3277,7 +3277,7 @@ snapshots:
       pg: 8.23.1
       valibot: 1.6.0(typescript@7.0.2)
 
-  electron-to-chromium@1.5.508: {}
+  electron-to-chromium@1.5.511: {}
 
   enhanced-resolve@5.27.3:
     dependencies:
@@ -3452,7 +3452,7 @@ snapshots:
 
   lz-string@1.5.0: {}
 
-  magic-string@1.5.0:
+  magic-string@1.5.1:
     dependencies:
       '@jridgewell/sourcemap-codec': 1.6.0
 
@@ -3801,7 +3801,7 @@ snapshots:
       chai: 6.3.0
       es-module-lexer: 2.3.2
       expect-type: 1.4.0
-      magic-string: 1.5.0
+      magic-string: 1.5.1
       obug: 3.0.0
       picomatch: 4.0.7
       std-env: 4.3.0

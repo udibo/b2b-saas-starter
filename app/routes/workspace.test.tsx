@@ -33,6 +33,23 @@ describe("workspace loader", () => {
       organizations: ORGANIZATIONS,
       activeOrganization: ORGANIZATIONS[1],
       notice: null,
+      supportSession: false,
+    });
+  });
+
+  it("says when someone from support is signed in as the person", async () => {
+    const { context } = routeContext(
+      () => ({ status: 200, body: { organizations: ORGANIZATIONS, activeOrganizationId: null } }),
+      {
+        session: {
+          isAuthenticated: true,
+          user: { sub: "user-1", name: "Ada Lovelace" },
+          actor: { sub: "operator-1" },
+        },
+      },
+    );
+    expect(await loader(routeArgs(pageRequest("/app/projects"), context))).toMatchObject({
+      supportSession: true,
     });
   });
 
@@ -112,6 +129,18 @@ describe("Workspace layout", () => {
     ]);
     render(<Stub initialEntries={[path]} />);
   }
+
+  it("tells someone from support whose account they are signed in to, and nothing on the person's own sign-in", () => {
+    renderWorkspace({ ...WORKSPACE, supportSession: true });
+    expect(
+      screen.getByText(/Support session: you are signed in as Ada Lovelace, with their permission/),
+    ).toBeVisible();
+  });
+
+  it("shows no support notice on the person's own sign-in", () => {
+    renderWorkspace(WORKSPACE);
+    expect(screen.queryByText(/Support session/)).not.toBeInTheDocument();
+  });
 
   it("switches organization through this app's own sign-in, marking the active one", async () => {
     renderWorkspace(WORKSPACE);

@@ -6,6 +6,7 @@ import { describe, expect, it } from "vitest";
 import type { AuthRequestRecord, AuthRequestStorage } from "@udibo/oauth2/client";
 import { EncryptedCookieAuthRequestStorage } from "@udibo/oauth2/hono/bff";
 import type { AuthRequestStorageFactory } from "@udibo/oauth2/hono/bff";
+import { Secret } from "@udibo/oauth2/server";
 import { runAuthRequestStorageContractTests } from "@udibo/oauth2/testing/contract";
 
 import { MAX_PENDING_SIGN_INS, pendingSignInStorage } from "./pending-sign-ins.ts";
@@ -13,7 +14,11 @@ import { MAX_PENDING_SIGN_INS, pendingSignInStorage } from "./pending-sign-ins.t
 const secret = (): string => randomBytes(32).toString("base64url");
 
 function record(returnTo: string): AuthRequestRecord {
-  return { codeVerifier: randomBytes(32).toString("base64url"), returnTo, createdAt: Date.now() };
+  return {
+    codeVerifier: new Secret(randomBytes(32).toString("base64url")),
+    returnTo,
+    createdAt: Date.now(),
+  };
 }
 
 /** One browser starting sign-ins against `store`, carrying the cookie each start sets into the next. */

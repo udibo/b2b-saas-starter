@@ -14,6 +14,12 @@ replace the sample projects with your product's data.
   cookie, and tokens never reach the browser. It survives a restart, every
   instance on the database honours the same cookie, and signing out ends it. A
   signed-in page renders signed in before JavaScript runs.
+- **A notice during a support session.** If your application turns on support
+  sessions, a person on your team who is signed in as someone in the Udibo
+  dashboard can open this app as them. The session's `act` claim names who is
+  acting, the page session carries it as `actor`, and every signed-in page
+  shows a notice. The session ends when the support session does. Read `actor`
+  to limit what support may do here.
 - **Organizations, run from your own screens.** People create, rename and
   delete organizations, invite teammates and withdraw invitations, see who is in
   each one and who has not joined yet, remove them, grant the roles you define inside one organization
