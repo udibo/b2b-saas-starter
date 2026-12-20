@@ -27,6 +27,8 @@ export interface WorkspaceData {
   activeOrganization: WorkspaceOrganization | null;
   /** Why the sign-in that brought the person here did not complete, if it did not. */
   notice: string | null;
+  /** Whether someone from support is signed in as the person, rather than the person. */
+  supportSession: boolean;
 }
 
 /** The workspace layout's loader data, for its child pages. */
@@ -68,6 +70,7 @@ export async function loader({
     ended: false,
     name: session.user.name ?? "Your account",
     notice: signInNotice(new URL(request.url).searchParams),
+    supportSession: session.actor !== undefined,
     organizations,
     activeOrganization:
       organizations.find((organization) => organization.id === activeOrganizationId) ?? null,
@@ -168,6 +171,12 @@ export default function Workspace({ loaderData }: Route.ComponentProps): ReactNo
       </aside>
       <main id="main" className="mx-auto w-full max-w-5xl min-w-0 flex-1 space-y-6 p-5 md:p-10">
         <PendingIndicator />
+        {loaderData.supportSession ? (
+          <Notice>
+            Support session: you are signed in as {loaderData.name}, with their permission. It ends
+            when your support session does.
+          </Notice>
+        ) : null}
         {loaderData.notice ? <Notice tone="danger">{loaderData.notice}</Notice> : null}
         <Outlet />
       </main>

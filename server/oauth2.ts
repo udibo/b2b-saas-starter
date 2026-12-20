@@ -120,7 +120,7 @@ export function createAuth(config: Config, db: Database): Auth {
       ),
     scope: "openid profile email",
     resolveUser: async (tokens, idTokenClaims) => {
-      const token = await tokenReader.getToken(tokens.accessToken);
+      const token = await tokenReader.getToken(tokens.accessToken.expose());
       if (!token?.user) return null;
       return {
         sub: token.user.id,

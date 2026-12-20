@@ -35,13 +35,18 @@ import {
   randomToken,
   sha256Hash,
 } from "@udibo/oauth2/crypto";
-import { DEFAULT_SESSION_MAX_AGE_MS } from "@udibo/oauth2/hono/bff";
+import {
+  DEFAULT_SESSION_MAX_AGE_MS,
+  restoreSessionData,
+  storedSessionData,
+} from "@udibo/oauth2/hono/bff";
 import type {
   BoundedSessionStore,
   RefreshLease,
   RefreshLockStore,
   SessionData,
   SessionStore,
+  StoredSessionData,
 } from "@udibo/oauth2/hono/bff";
 import { InvalidGrantError } from "@udibo/oauth2/server";
 
@@ -115,7 +120,7 @@ function refreshSlotsFor(db: Database): RefreshSlots {
   return slots;
 }
 
-function isSessionData(value: unknown): value is SessionData {
+function isStoredSessionData(value: unknown): value is StoredSessionData {
   return (
     typeof value === "object" &&
     value !== null &&
@@ -196,7 +201,7 @@ export class DatabaseSessionStore implements SessionStore, BoundedSessionStore, 
       await crypto.subtle.encrypt(
         { name: "AES-GCM", iv: nonce, additionalData: encoder.encode(id) },
         await this.#key(0),
-        encoder.encode(JSON.stringify(data)),
+        encoder.encode(JSON.stringify(storedSessionData(data))),
       ),
     );
     const packed = new Uint8Array(nonce.length + ciphertext.length);
@@ -223,7 +228,7 @@ export class DatabaseSessionStore implements SessionStore, BoundedSessionStore, 
           ciphertext,
         );
         const data: unknown = JSON.parse(decoder.decode(plaintext));
-        return isSessionData(data) ? data : null;
+        return isStoredSessionData(data) ? restoreSessionData(data) : null;
       } catch {
         continue;
       }
@@ -348,7 +353,7 @@ export class DatabaseSessionStore implements SessionStore, BoundedSessionStore, 
       destroy: async (refreshToken) => {
         if (held.aborted) return false;
         const current = await this.#lockLive(tx, id);
-        if (current?.refreshToken !== refreshToken) return false;
+        if (!current?.refreshToken?.equals(refreshToken)) return false;
         await tx.delete(sessions).where(eq(sessions.id, id));
         return true;
       },

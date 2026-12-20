@@ -12,7 +12,7 @@ import { base64urlDecode, deriveSealKey, sha256Hash } from "@udibo/oauth2/crypto
 import { HonoBff, MemoryAuthRequestStorageFactory } from "@udibo/oauth2/hono/bff";
 import type { RefreshLease, SessionData, SessionStore } from "@udibo/oauth2/hono/bff";
 import { runSessionStoreContractTests } from "@udibo/oauth2/hono/bff/testing";
-import { InvalidGrantError } from "@udibo/oauth2/server";
+import { Secret, InvalidGrantError } from "@udibo/oauth2/server";
 
 import { createTestSchema } from "../test/database.ts";
 import { connect } from "./db/client.ts";
@@ -54,8 +54,8 @@ async function endConnections(name: string): Promise<boolean[]> {
 function session(overrides: Partial<SessionData> = {}): SessionData {
   const now = Date.now();
   return {
-    tokens: { accessToken: "access-token-value", tokenType: "Bearer" },
-    refreshToken: "refresh-token-value",
+    tokens: { accessToken: new Secret("access-token-value"), tokenType: "Bearer" },
+    refreshToken: new Secret("refresh-token-value"),
     user: { sub: "user-1" },
     createdAt: now,
     updatedAt: now,
@@ -132,7 +132,7 @@ describe("DatabaseSessionStore", () => {
 
       override async read(cookieValue: string): Promise<SessionData | null> {
         const value = await super.read(cookieValue);
-        this.accessTokensRead.push(value?.tokens.accessToken);
+        this.accessTokensRead.push(value?.tokens.accessToken?.expose());
         return value;
       }
 
@@ -158,7 +158,9 @@ describe("DatabaseSessionStore", () => {
           endpoints: {
             authorization: "https://tenant.test/authorize",
             token: "https://tenant.test/token",
+            jwks: "https://tenant.test/jwks",
           },
+          expectedIssuer: "https://tenant.test",
           fetch: (input, init) => endpoint.answer(new Request(input, init), beforeExchange),
         }),
         sessionStore: store,
@@ -189,7 +191,7 @@ describe("DatabaseSessionStore", () => {
         const cookie = await holderStore.create(
           session({
             tokens: {
-              accessToken: "access-0",
+              accessToken: new Secret("access-0"),
               accessTokenExpiresAt: Date.now() + 1_000,
               tokenType: "Bearer",
             },
@@ -216,7 +218,7 @@ describe("DatabaseSessionStore", () => {
         expect(endpoint.exchanges).toBe(1);
         expect(endpoint.reuses).toBe(0);
         const stored = await holderStore.read(cookie);
-        expect(stored?.refreshToken).toBe("refresh-1");
+        expect(stored?.refreshToken?.expose()).toBe("refresh-1");
       } finally {
         await otherInstanceDb.$client.end();
       }
@@ -258,8 +260,11 @@ describe("DatabaseSessionStore", () => {
           store.withRefreshLock(cookie, async () => {
             const current = await store.read(cookie);
             if (!current) throw new Error("the session vanished mid-refresh");
-            await store.update(cookie, { ...current, refreshToken: `rotated-${index}` });
-            return (await store.read(cookie))?.refreshToken;
+            await store.update(cookie, {
+              ...current,
+              refreshToken: new Secret(`rotated-${index}`),
+            });
+            return (await store.read(cookie))?.refreshToken?.expose();
           }),
         ),
       );
@@ -378,14 +383,16 @@ describe("DatabaseSessionStore", () => {
         holds.resolve();
         await release.promise;
         assert(lease, "withRefreshLock passes the refresh a lease");
-        return await lease.update(session({ refreshToken: "written-after-the-lock-was-lost" }));
+        return await lease.update(
+          session({ refreshToken: new Secret("written-after-the-lock-was-lost") }),
+        );
       });
       await holds.promise;
       expect(await endConnections(name)).toEqual([true]);
       release.resolve();
 
       await expect(refreshing).rejects.toThrow("Failed query");
-      expect((await store.read(cookie))?.refreshToken).toBe("refresh-token-value");
+      expect((await store.read(cookie))?.refreshToken?.expose()).toBe("refresh-token-value");
     } finally {
       await pool.$client.end();
     }
@@ -422,7 +429,7 @@ describe("DatabaseSessionStore", () => {
     const store = new DatabaseSessionStore({ db, secrets: [SECRET] });
     const cookie = await store.create(session());
     await store.withRefreshLock(cookie, async () => {
-      await store.update(cookie, session({ refreshToken: "rotated" }));
+      await store.update(cookie, session({ refreshToken: new Secret("rotated") }));
       return await store.read(cookie);
     });
     await store.destroy(cookie);
@@ -476,7 +483,11 @@ describe("DatabaseSessionStore", () => {
       await deriveSealKey(SECRET, "session-store:session-data:v1"),
       packed.slice(12),
     );
-    expect(JSON.parse(new TextDecoder().decode(plaintext))).toEqual(data);
+    expect(JSON.parse(new TextDecoder().decode(plaintext))).toEqual({
+      ...data,
+      tokens: { ...data.tokens, accessToken: data.tokens.accessToken.expose() },
+      refreshToken: data.refreshToken?.expose(),
+    });
   });
 
   it("allows refreshes of two different sessions to proceed independently across instances", async () => {
@@ -536,10 +547,20 @@ describe("DatabaseSessionStore", () => {
     await store.withRefreshLock(cookie, async (lease) => {
       assert(lease);
       await expect(lease.update(data)).rejects.toThrow("session is no longer active");
-      expect(await lease.destroy("refresh-token-value")).toBe(false);
+      expect(await lease.destroy(new Secret("refresh-token-value"))).toBe(false);
     });
     expect(await store.read(cookie)).toBeNull();
     await expect(store.update(cookie, session())).rejects.toBeInstanceOf(InvalidGrantError);
+  });
+
+  it("lets a refresh lease destroy nothing for a session that holds no refresh token", async () => {
+    const store = new DatabaseSessionStore({ db, secrets: [SECRET] });
+    const cookie = await store.create(session({ refreshToken: undefined }));
+    await store.withRefreshLock(cookie, async (lease) => {
+      assert(lease);
+      expect(await lease.destroy(new Secret("refresh-token-value"))).toBe(false);
+    });
+    expect(await store.read(cookie)).not.toBeNull();
   });
 
   it("refuses an update that lost a race with an expiry of the row, in the UPDATE itself", async () => {
@@ -599,7 +620,7 @@ describe("DatabaseSessionStore", () => {
     await stranger.withRefreshLock(cookie, async (lease) => {
       assert(lease);
       await expect(lease.update(session())).rejects.toBeInstanceOf(InvalidGrantError);
-      expect(await lease.destroy("refresh-token-value")).toBe(false);
+      expect(await lease.destroy(new Secret("refresh-token-value"))).toBe(false);
     });
     expect(await new DatabaseSessionStore({ db, secrets: [SECRET] }).read(cookie)).not.toBeNull();
   });
