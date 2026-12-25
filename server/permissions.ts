@@ -1,6 +1,6 @@
 /**
  * The permission keys this app checks, as registered in your tenant
- * (**Access control → Permissions**). The member-role picker on
+ * (**Access → Permissions**). The member-role picker on
  * **Settings → App access** offers only the tenant-wide roles conferring one
  * of them, so on a tenant your other products share it lists this app's roles
  * and not theirs. Add a key to {@linkcode APP_PERMISSIONS} when you start

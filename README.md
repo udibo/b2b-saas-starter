@@ -59,30 +59,29 @@ replace the sample projects with your product's data.
 - A Postgres database. With Postgres running locally, use
   `createdb -h localhost -U postgres b2b_saas` once or point `DATABASE_URL`
   at an existing empty database. The example uses `postgres:postgres@localhost:5432`.
-- A Udibo Identity tenant. [udibo.com](https://www.udibo.com) shows how to get
-  one.
+- A Udibo Identity tenant. [Create an account](https://www.udibo.com/create-account),
+  then create a tenant from the dashboard.
 
 ## Set up your tenant
 
 In your tenant's dashboard (`/identity/{tenantId}`):
 
-1. **Developers → Applications → Create application**: first-party,
+1. **Build → Applications → Create application**: first-party,
    confidential, grants `authorization_code` and `refresh_token`, opaque access
    tokens, redirect URI `{APP_ORIGIN}/auth/callback` (locally,
    `http://localhost:8007/auth/callback` with environment `development`).
-   Keep the defaults under **Organization at sign-in**: **Remember last used**
-   with **Allow personal use** on (below). Create a client secret and keep
+   Keep **Who signs in?** on **Both** (below). Create a client secret and keep
    both values.
-2. **Access control → Permissions**: register `projects:read`,
+2. **Access → Permissions**: register `projects:read`,
    `projects:write` and `projects:archive`.
-3. **Access control → Roles**: create one role carrying `projects:read` and
+3. **Access → Roles**: create one role carrying `projects:read` and
    another carrying `projects:write` and `projects:archive`.
-4. **Directory → Users**: create the account you will sign in as, and assign it
+4. **People → Users**: create the account you will sign in as, and assign it
    the `projects:read` role tenant-wide.
-5. **Developers → Webhooks**: register `{APP_ORIGIN}/webhooks/udibo` for
+5. **Build → Webhooks**: register `{APP_ORIGIN}/webhooks/udibo` for
    `admin.organization.*` and copy the signing secret. Your tenant cannot reach
    `localhost`; use a tunnel or a deployed preview for this step.
-6. **Settings → Branding → Organization invitation URL**: `{APP_ORIGIN}/invitation`,
+6. **Hosted pages → Links → Organization invitation URL**: `{APP_ORIGIN}/invitation`,
    so invitation emails open this app's own landing page. Left blank, they open your tenant's
    hosted page instead, which also works.
 
@@ -90,7 +89,7 @@ Then give yourself the write role inside one organization. Start the app (below)
 sign in, and create two organizations from **New organization**; you own both.
 This app never shows **App access** on your own row, so nobody can grant
 themselves a role, and the first grant comes from your tenant's dashboard:
-**Directory → Organizations →** one of the two **→ Members →** your row **→ App
+**People → Organizations →** one of the two **→ Members →** your row **→ App
 roles**, and assign the role carrying `projects:write` and `projects:archive`.
 Creating and archiving projects now succeed in that organization and are refused
 in the other. From then on, an owner or admin grants teammates their roles from
