@@ -27,8 +27,6 @@ export interface TenantUser {
   permissions: string[];
   /** The active organization's id, absent when none is active. */
   organizationId?: string;
-  /** The active organization's handle, absent when none is active. */
-  organizationSlug?: string;
 }
 
 /** The OAuth2 client a token was issued to. */
@@ -84,7 +82,6 @@ export function createAuth(config: Config, db: Database): Auth {
             username: string(data.username),
             permissions: strings(data.permissions),
             organizationId: string(data.org_id),
-            organizationSlug: string(data.org_slug),
           }
         : undefined,
   });

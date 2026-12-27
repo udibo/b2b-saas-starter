@@ -529,9 +529,11 @@ describe("DatabaseSessionStore", () => {
 
   it("caps the bound at maxAgeMs from now when a session claims a future createdAt", async () => {
     const store = new DatabaseSessionStore({ db, secrets: [SECRET], maxAgeMs: DAY });
-    await store.create(session({ createdAt: Date.now() + 30 * DAY }));
+    const now = Date.now();
+    using _clock = vi.spyOn(Date, "now").mockReturnValue(now);
+    await store.create(session({ createdAt: now + 30 * DAY }));
     const [row] = await db.select().from(sessions);
-    expect(row?.expiresAt.getTime()).toBeLessThanOrEqual(Date.now() + DAY);
+    expect(row?.expiresAt.getTime()).toBe(now + DAY);
   });
 
   it("expires reads and refresh leases exactly at the sealed lifetime", async () => {

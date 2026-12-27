@@ -191,7 +191,6 @@ const relays: RelayCase[] = [
     status: 200,
     answer: { members: [{ ...member, acceptedAt: null }] },
   },
-  { method: "DELETE", path: "/organizations/acme/members/someone/member", status: 204 },
   { method: "DELETE", path: "/organizations/acme/offers/someone/member", status: 204 },
   {
     method: "GET",

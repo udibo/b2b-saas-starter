@@ -246,16 +246,6 @@ export function createApi(deps: ApiDependencies): Hono<ProtectedEnv> {
     return result.ok ? c.body(null, 204) : refused(c, result.refusal);
   });
 
-  app.delete("/organizations/:organizationId/members/:userId/:role", async (c) => {
-    const result = await tenant.revokeMembership(
-      authorization(c),
-      c.req.param("organizationId"),
-      c.req.param("userId"),
-      c.req.param("role"),
-    );
-    return result.ok ? c.body(null, 204) : refused(c, result.refusal);
-  });
-
   // `?scope=app` is the App access picker: only the roles conferring this app's
   // keys. Without it, the whole vocabulary, which Settings needs to name every
   // role a member or an invitation holds, another product's included.
