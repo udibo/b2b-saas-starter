@@ -145,35 +145,10 @@ describe("readSignedDelivery replay window", () => {
     );
   });
 
-  it.each([
-    ["NaN", Number.NaN],
-    ["Infinity", Number.POSITIVE_INFINITY],
-    ["-Infinity", Number.NEGATIVE_INFINITY],
-    ["negative", -1],
-  ])("refuses a %s tolerance instead of judging a year-old delivery", async (_, tolerance) => {
-    await expect(
-      readSignedDelivery(delivery({ timestamp: yearOld }), SECRET, {
-        now: NOW,
-        toleranceSeconds: tolerance,
-      }),
-    ).rejects.toThrow(
-      new RangeError(
-        `The webhook replay tolerance must be a finite, non-negative number of seconds; received ${tolerance}.`,
-      ),
-    );
-  });
-
   it("refuses an invalid clock even when the request carries no headers", async () => {
     const request = new Request("https://app.example.com/webhooks/udibo", { method: "POST" });
     await expect(readSignedDelivery(request, SECRET, { now: Number.NaN })).rejects.toThrow(
       RangeError,
     );
-  });
-
-  it("with a zero tolerance accepts only the exact signing second", async () => {
-    const options = { now: NOW, toleranceSeconds: 0 };
-    expect(await readSignedDelivery(delivery(), SECRET, options)).not.toBeNull();
-    const secondLate = delivery({ timestamp: Math.floor(NOW / 1000) - 1 });
-    expect(await readSignedDelivery(secondLate, SECRET, options)).toBeNull();
   });
 });

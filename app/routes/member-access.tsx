@@ -11,7 +11,8 @@ import {
   Panel,
   SubmitButton,
 } from "../components/ui.tsx";
-import { activeOrganizationBase, callApi, expectOk } from "../lib/api.server.ts";
+import { activeOrganizationBase } from "../lib/active-organization.server.ts";
+import { callApi, expectOk } from "../lib/api.server.ts";
 import { formText } from "../lib/forms.ts";
 import type { Route } from "./+types/member-access";
 import type { WorkspaceOrganization } from "./workspace.tsx";

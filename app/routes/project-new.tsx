@@ -71,11 +71,7 @@ export default function ProjectNew({ loaderData, actionData }: Route.ComponentPr
     <>
       <PageHeader
         title="New project"
-        description={
-          workspace.activeOrganization
-            ? `In ${workspace.activeOrganization.name}`
-            : "Choose an organization first"
-        }
+        description={organization ? `In ${organization.name}` : "Choose an organization first"}
       />
       {result?.error ? <Notice tone="danger">{result.error}</Notice> : null}
       {!loaderData.canCreate ? (

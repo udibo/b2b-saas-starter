@@ -15,7 +15,8 @@ import {
   useFocusFirstInvalid,
 } from "../components/ui.tsx";
 import { requestContext } from "../context.ts";
-import { activeOrganizationId, callApi, expectOk } from "../lib/api.server.ts";
+import { activeOrganizationId } from "../lib/active-organization.server.ts";
+import { callApi, expectOk } from "../lib/api.server.ts";
 import { formText } from "../lib/forms.ts";
 import { NAME_LIMIT, nameProblem, nameProblemCopy, refusedNameProblem } from "../names.ts";
 import type { Route } from "./+types/settings";

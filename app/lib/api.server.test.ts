@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { formPost, pageRequest, routeContext, SIGNED_OUT } from "../../test/route-context.ts";
 import { requestContext } from "../context.ts";
-import { activeOrganizationBase, callApi, expectOk, signInRedirect } from "./api.server.ts";
+import { callApi, expectOk, signInRedirect } from "./api.server.ts";
 
 describe("callApi", () => {
   it("calls the API as the browser would: the visitor's cookie and the session's CSRF header", async () => {
@@ -170,22 +170,6 @@ describe("expectOk on a 429", () => {
     expect(() => expectOk(pageRequest("/app"), { status: 429, body: null })).toThrow(
       expect.objectContaining({ data: null }),
     );
-  });
-});
-
-describe("activeOrganizationBase", () => {
-  it("names the organization the person acts in, and 404s when they act in none", async () => {
-    const acting = routeContext(() => ({ status: 200, body: { activeOrganizationId: "org 1" } }));
-    expect(await activeOrganizationBase(pageRequest("/app"), acting.context)).toBe(
-      "/api/organizations/org%201",
-    );
-    expect(acting.calls.map(({ method, path }) => [method, path])).toEqual([
-      ["GET", "/api/organizations"],
-    ]);
-    const none = routeContext(() => ({ status: 200, body: { activeOrganizationId: null } }));
-    await expect(activeOrganizationBase(pageRequest("/app"), none.context)).rejects.toMatchObject({
-      init: { status: 404 },
-    });
   });
 });
 

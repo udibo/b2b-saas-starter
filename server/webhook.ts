@@ -35,12 +35,10 @@ export interface SignedDelivery {
 /** How far a delivery's timestamp may be from this server's clock, in seconds. */
 export const TOLERANCE_SECONDS = 300;
 
-/** The replay window {@link readSignedDelivery} judges a delivery's timestamp by. */
-export interface ReplayWindow {
+/** The clock {@link readSignedDelivery} judges a delivery's timestamp by. */
+export interface ReplayClock {
   /** This server's clock in epoch milliseconds, a finite number. Defaults to `Date.now()`. */
   now?: number;
-  /** A finite, non-negative number of seconds. Defaults to {@link TOLERANCE_SECONDS}. */
-  toleranceSeconds?: number;
 }
 
 const SECRET_PREFIX = "whsec_";
@@ -88,21 +86,15 @@ function isEvent(value: unknown): value is WebhookEvent {
  * Reads the request body.
  *
  * Throws a `RangeError`, whatever the request carries, for a `now` that is not
- * finite or a `toleranceSeconds` that is not finite and non-negative: either
- * would accept a correctly signed delivery of any age.
+ * finite, which would accept a correctly signed delivery of any age.
  */
 export async function readSignedDelivery(
   request: Request,
   secret: string,
-  { now = Date.now(), toleranceSeconds = TOLERANCE_SECONDS }: ReplayWindow = {},
+  { now = Date.now() }: ReplayClock = {},
 ): Promise<SignedDelivery | null> {
   if (!Number.isFinite(now)) {
     throw new RangeError(`The webhook clock must be a finite number; received ${now}.`);
-  }
-  if (!Number.isFinite(toleranceSeconds) || toleranceSeconds < 0) {
-    throw new RangeError(
-      `The webhook replay tolerance must be a finite, non-negative number of seconds; received ${toleranceSeconds}.`,
-    );
   }
 
   const body = await request.text();
@@ -111,7 +103,7 @@ export async function readSignedDelivery(
   const timestampHeader = request.headers.get("udibo-webhook-timestamp") ?? "";
   if (!deliveryId || !signature || !/^\d+$/.test(timestampHeader)) return null;
   const timestamp = Number(timestampHeader);
-  if (Math.abs(Math.floor(now / 1000) - timestamp) > toleranceSeconds) return null;
+  if (Math.abs(Math.floor(now / 1000) - timestamp) > TOLERANCE_SECONDS) return null;
 
   const expected = createHmac("sha256", keyMaterial(secret))
     .update(`${deliveryId}.${timestamp}.${body}`)

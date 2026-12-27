@@ -105,7 +105,6 @@ it("projects only string identity claims and permission names and distinguishes 
     username: "Ada",
     permissions: ["read", "write"],
     organizationId: "org",
-    organizationSlug: "acme",
   });
   expect(
     await options.getUser({ active: true, sub: "user", org_id: 7, permissions: "read" }),
@@ -114,7 +113,6 @@ it("projects only string identity claims and permission names and distinguishes 
     username: undefined,
     permissions: [],
     organizationId: undefined,
-    organizationSlug: undefined,
   });
 });
 
